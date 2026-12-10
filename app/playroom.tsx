@@ -33,10 +33,11 @@ type MoveProps = {
   pos: Point
   kind: string
   children: ReactNode
+  accessory?: ReactNode
   click: () => void
   drop?: (p: Point) => void
 }
-function Move({ label, pos, kind, children, click, drop }: MoveProps) {
+function Move({ label, pos, kind, children, accessory, click, drop }: MoveProps) {
   const [at, setAt] = useState<Point | null>(null)
   const [held, hold] = useState(false)
   const origin = useRef<{ x: number; y: number; start: Point; drag: boolean } | null>(null)
@@ -53,7 +54,7 @@ function Move({ label, pos, kind, children, click, drop }: MoveProps) {
       dy = e.clientY - o.y
     if (!o.drag && Math.hypot(dx, dy) < 5) return
     o.drag = true
-    const box = e.currentTarget.parentElement!.getBoundingClientRect()
+    const box = e.currentTarget.closest('.scene')!.getBoundingClientRect()
     setAt({
       x: Math.max(10, Math.min(90, o.start.x + (100 * dx) / box.width)),
       y: Math.max(36, Math.min(97, o.start.y + (100 * dy) / box.height)),
@@ -69,10 +70,14 @@ function Move({ label, pos, kind, children, click, drop }: MoveProps) {
     origin.current = null
   }
   const p = at ?? pos
-  return (
+  const className = 'piece ' + kind + (held ? ' held' : '')
+  const style = { left: p.x + '%', top: p.y + '%', zIndex: held ? 120 : Math.round(p.y) }
+  // Keep the same drag handle mounted when a cat takes off its sticker.
+  const hasAccessorySlot = accessory !== undefined
+  const handle = (
     <button
-      className={'piece ' + kind + (held ? ' held' : '')}
-      style={{ left: p.x + '%', top: p.y + '%', zIndex: held ? 120 : Math.round(p.y) }}
+      className={hasAccessorySlot ? 'pet-body' : className}
+      style={hasAccessorySlot ? undefined : style}
       aria-label={label}
       onPointerDown={down}
       onPointerMove={move}
@@ -88,11 +93,21 @@ function Move({ label, pos, kind, children, click, drop }: MoveProps) {
       {children}
     </button>
   )
+  // Keep the two buttons side by side in the DOM so a sticker tap never starts a drag or a pet.
+  return hasAccessorySlot ? (
+    <div className={className} style={style}>
+      {handle}
+      {accessory}
+    </div>
+  ) : (
+    handle
+  )
 }
 export function Scene({
   s,
   main,
   pet,
+  removeSticker,
   add,
   shop,
   close,
@@ -116,6 +131,7 @@ export function Scene({
   s: Game
   main: () => void
   pet: (id: number) => void
+  removeSticker: (id: number) => void
   add: (i: number) => void
   shop: () => void
   close: () => void
@@ -326,15 +342,29 @@ export function Scene({
             kind={
               'kitten ' + (inLounge && ids.length > 2 ? 'tiny ' : '') + (chase && i === 0 ? 'jump' : '')
             }
+            accessory={
+              s.hats[id] >= 0 && (
+                <button
+                  className="hat-button"
+                  aria-label={
+                    en
+                      ? 'Remove sticker from ' + cat(s.cats[id].id)
+                      : '取下' + cat(s.cats[id].id) + '的贴纸'
+                  }
+                  onClick={() => removeSticker(id)}
+                >
+                  <Art id={secrets[s.hats[id]].prize} className="hat" />
+                </button>
+              )
+            }
             click={() => {
               pet(id)
               if (inLounge) onSelect(id)
             }}
           >
             <Art id={'pet' + s.cats[id].id} className="figure" />
-            {s.hats[id] >= 0 && <Art id={secrets[s.hats[id]].prize} className="hat" />}
-            {i === 0 && (
-              <span key={celebrate} className={'love ' + (celebrate ? 'burst' : '')}>
+            {i === 0 && celebrate > 0 && (
+              <span key={celebrate} className="love" aria-hidden="true">
                 <Art id="heart" />
               </span>
             )}

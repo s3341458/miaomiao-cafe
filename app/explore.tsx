@@ -1,6 +1,6 @@
 import { useLanguage } from './language'
 import { useEffect, useState } from 'react'
-import { Check, Sparkles } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Sparkles, X } from 'lucide-react'
 import { guests, order, type Game } from '../game/cafe'
 import { secrets } from '../game/discovery'
 import { Art } from './playroom'
@@ -57,22 +57,56 @@ export function PlayDate({ id, finish, hit }: { id: number; finish: () => void; 
 export function Stickers({
   s,
   active,
+  select,
   wear,
 }: {
   s: Game
   active: number
+  select: (slot: number) => void
   wear: (index: number) => void
 }) {
   const { en, t, cat } = useLanguage()
+  const worn = secrets[s.hats[active]]
+  const count = s.cats.length
   return (
     <>
       {s.cats[active] && (
-        <div className="dress">
-          <Art id={'pet' + s.cats[active].id} />
-          {s.hats[active] >= 0 && <Art id={secrets[s.hats[active]].prize} className="hat" />}
+        <div className="sticker-preview">
+          {count > 1 && (
+            <button
+              className="circle"
+              aria-label={en ? 'Previous cat' : '上一只'}
+              onClick={() => select((active + count - 1) % count)}
+            >
+              <ChevronLeft />
+            </button>
+          )}
+          <button className="sticker-toggle" disabled={!worn} onClick={() => wear(-1)}>
+            <span className="dress">
+              <Art id={'pet' + s.cats[active].id} />
+              {worn && <Art id={worn.prize} className="hat" />}
+            </span>
+            {worn ? (
+              <span className="soft">
+                <X size={17} />
+                {en ? 'Remove sticker' : '取下贴纸'}
+              </span>
+            ) : (
+              <small>{en ? 'No sticker' : '没戴贴纸'}</small>
+            )}
+          </button>
+          {count > 1 && (
+            <button
+              className="circle"
+              aria-label={en ? 'Next cat' : '下一只'}
+              onClick={() => select((active + 1) % count)}
+            >
+              <ChevronRight />
+            </button>
+          )}
         </div>
       )}
-      <h3>
+      <h3 aria-live="polite">
         {s.cats[active]
           ? en
             ? 'Stickers for ' + cat(s.cats[active].id)
@@ -88,6 +122,7 @@ export function Stickers({
           <button
             className="product sticker"
             key={prize}
+            aria-pressed={s.hats[active] === i}
             onClick={() => wear(s.hats[active] === i ? -1 : i)}
             disabled={!have || !s.cats.length}
           >
