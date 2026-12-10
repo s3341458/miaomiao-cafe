@@ -69,6 +69,7 @@ export type Day = {
   tips: number
   supplies: number
   equipment: number
+  friends: number
   served: number
   visited: number[]
   fed: number[]
@@ -91,6 +92,7 @@ const fresh = (): Day => ({
   tips: 0,
   supplies: 0,
   equipment: 0,
+  friends: 0,
   served: 0,
   visited: [],
   fed: [],
@@ -103,7 +105,7 @@ const fresh = (): Day => ({
 export const start = () => ({
   day: 1,
   level: 0,
-  cash: 0,
+  cash: 100,
   debt: 0,
   cats: [] as Cat[],
   food: 0,
@@ -114,10 +116,12 @@ export const start = () => ({
   hearts: 0,
   stock: 6,
   clock: OPEN,
+  nextArrival: OPEN,
   garden: false,
   oven: false,
   room: 'cafe' as Room,
   ticket: 0,
+  withFriend: false,
   phase: 'waiting' as 'waiting' | 'cooking' | 'ready',
   tray: [] as number[],
   bond: [] as number[],
@@ -149,8 +153,15 @@ export function order(s: Game) {
     const special = event(s).id === 'cake' ? 1 : 3
     if (!items.includes(special)) items[0] = special
   }
-  if (s.level >= 4 && i % 3 === 1) items.push(items[0])
-  return { items, guest: i % guests.length, price: items.reduce((t, n) => t + menu[n].price, 0) }
+  // Freeze the party size when the player accepts an order.
+  const withFriend = s.phase === 'waiting' ? s.today.friends < extraGuests(s) : s.withFriend
+  if (withFriend || (s.level >= 4 && i % 3 === 1)) items.push(items[0])
+  return {
+    items,
+    withFriend,
+    guest: i % guests.length,
+    price: items.reduce((t, n) => t + menu[n].price, 0),
+  }
 }
 export function event(s: Game) {
   if (s.day === 1) return { id: 'welcome', title: '开张日', info: '第一天先学会接单、做餐和收钱。' }
@@ -204,10 +215,19 @@ export const adoptionFee = (id: number) => 10 + Math.floor(id / 3) * 2
 export const available = (s: Game) => Math.min(s.level + 1, pets.length)
 export const hungry = (s: Game) => s.cats.length - s.today.fed.length
 export const foodNeeded = (s: Game) => Math.max(0, hungry(s) - s.food)
-export const attendance = (s: Game) =>
-  4 + 2 * s.cats.filter((c, i) => c.health === 'well' && s.today.fed.includes(i)).length
-export const hasGuest = (s: Game) =>
-  s.phase !== 'waiting' || (s.today.served < attendance(s) && canFit(s, serviceTime(s)))
+export const extraGuests = (s: Game) =>
+  2 * s.cats.filter((c, i) => c.health === 'well' && s.today.fed.includes(i)).length
+export const awaitingGuest = (s: Game) =>
+  s.phase === 'waiting' && s.clock < CLOSE && s.clock < s.nextArrival
+export const hasGuest = (s: Game) => s.phase !== 'waiting' || (s.clock < CLOSE && !awaitingGuest(s))
+export function waitForGuest(s: Game, minutes = CLOSE - OPEN): Game {
+  if (!awaitingGuest(s) || minutes <= 0) return s
+  return { ...s, ...elapsed(s, Math.min(minutes, s.nextArrival - s.clock)) }
+}
+export function takeOrder(s: Game): Game {
+  if (s.phase !== 'waiting' || !hasGuest(s)) return s
+  return { ...s, room: 'kitchen', phase: 'cooking', tray: [], withFriend: order(s).withFriend }
+}
 export function accounts(s: Game) {
   const d = s.today
   const rent = 5 + s.extension + (s.garden ? 4 : 0)
@@ -321,12 +341,14 @@ export function patVisit(s: Game, i: number): Game {
     },
   }
 }
-export const serviceTime = (s: Game) => (s.level < 2 ? 60 : s.level < 5 ? 45 : 30) - (s.oven ? 15 : 0)
+// The final order gets the remaining preparation slot. It can still be paid at 17:00.
+export const serviceTime = (s: Game) =>
+  Math.min(Math.max(0, CLOSE - s.clock), (s.level < 2 ? 60 : s.level < 5 ? 45 : 30) - (s.oven ? 15 : 0))
 export const canFit = (s: Game, mins: number) => s.clock + mins <= CLOSE
 export function tasks(s: Game) {
   const l = levels[s.level] ?? { count: 6 },
     d = s.today
-  const rows = [{ name: '接待客人', value: d.served, goal: l.count, unit: '位' }]
+  const rows = [{ name: '接待客人', value: d.served + d.friends, goal: l.count, unit: '位' }]
   if (l.visits) rows.push({ name: '乐园陪玩', value: d.visited.length, goal: l.visits, unit: '次' })
   if (l.buy) rows.push({ name: '采购食材', value: d.bought, goal: l.buy, unit: '份' })
   if (l.patio) rows.push({ name: '露台送餐', value: d.patio, goal: l.patio, unit: '次' })
@@ -341,6 +363,7 @@ export function cook(s: Game) {
   const need = order(s).items
   if (
     s.phase !== 'cooking' ||
+    s.clock >= CLOSE ||
     s.stock < need.length ||
     !canFit(s, serviceTime(s)) ||
     [...s.tray].sort().join() !== [...need].sort().join()
@@ -379,6 +402,12 @@ export function settle(s: Game): Game {
   return {
     ...s,
     phase: 'waiting' as const,
+    withFriend: false,
+    // Each three gaps average half an hour. Leave a slot for the last guest.
+    nextArrival:
+      s.clock >= CLOSE
+        ? CLOSE
+        : Math.max(s.clock, Math.min(CLOSE - 15, s.clock + [30, 15, 45][s.today.served % 3])),
     ticket: 0,
     tray: [],
     visits: s.visits.map((n, i) => n + Number(i === guest)),
@@ -392,6 +421,7 @@ export function settle(s: Game): Game {
       tips: s.today.tips + tips,
       patio: s.today.patio + patio,
       served: s.today.served + 1,
+      friends: s.today.friends + Number(s.withFriend),
     },
   }
 }
@@ -490,6 +520,9 @@ export function restore(text: string | null): Game {
   if (!text) return start()
   try {
     const s = JSON.parse(text)
+    // The morning snapshot shares one atomic storage write with current progress.
+    const priorVersion = !Object.hasOwn(s, 'morning') && !Object.hasOwn(s, 'withFriend')
+    delete s.morning
     if (
       !roomIds.includes(s.room) ||
       !Number.isInteger(s.level) ||
@@ -507,6 +540,22 @@ export function restore(text: string | null): Game {
       )
     )
       return start()
+    if (
+      priorVersion &&
+      s.day === 1 &&
+      s.level === 0 &&
+      s.cash === 0 &&
+      s.stock === 6 &&
+      s.clock === OPEN &&
+      !s.cats?.length &&
+      !s.debt &&
+      !s.today.served &&
+      !s.hearts &&
+      !s.garden &&
+      !s.secrets?.length &&
+      s.phase === 'waiting'
+    )
+      s.cash = 100
     const legacy = s.cats === undefined
     if (
       legacy &&
@@ -545,6 +594,12 @@ export function restore(text: string | null): Game {
       extension: legacy ? capacity.findIndex((x) => x >= cats.length) : s.extension,
       today: { ...fresh(), ...s.today },
     }
+    if (
+      !Number.isInteger(restored.nextArrival) ||
+      restored.nextArrival < OPEN ||
+      restored.nextArrival > CLOSE
+    )
+      restored.nextArrival = OPEN
     if (
       restored.payment &&
       (s.phase !== 'ready' ||
@@ -594,4 +649,43 @@ export function wish(s: Game) {
   ]
   const target = (guest === 1 || guest === 4) && !s.cats.length ? options[0] : options[guest]
   return { ...target, bonus: repeat ? 2 : 1, repeat }
+}
+
+export function morningFor(raw: string | null, game: Game): Game | null {
+  if (game.day === 1) return start()
+  try {
+    const saved = JSON.parse(raw ?? 'null')?.morning
+    if (saved) {
+      const morning = restore(JSON.stringify(saved))
+      if (
+        morning.day === game.day &&
+        morning.level === game.level &&
+        morning.clock === OPEN &&
+        morning.phase === 'waiting' &&
+        !morning.payment &&
+        !morning.today.served
+      )
+        return morning
+    }
+  } catch {
+    /* An older save may not have a checkpoint. */
+  }
+  // An untouched later morning from an older install is also safe to replay.
+  if (
+    game.clock === OPEN &&
+    game.phase === 'waiting' &&
+    !game.garden &&
+    !game.today.served &&
+    !game.today.adoptions &&
+    !game.today.bought &&
+    !game.today.catFood &&
+    !game.today.equipment &&
+    !game.today.vet &&
+    !game.today.building &&
+    !game.today.fed.length &&
+    !game.today.petted.length
+  ) {
+    return { ...game, room: 'cafe', ticket: 0 }
+  }
+  return null
 }

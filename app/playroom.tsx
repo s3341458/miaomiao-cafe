@@ -1,8 +1,16 @@
 import { useLanguage } from './language'
 import { secrets } from '../game/discovery'
 import { useRef, useState, type ReactNode, type PointerEvent } from 'react'
-import { Lightbulb, LightbulbOff, MoonStar, ShoppingBasket, Sprout, Stars } from 'lucide-react'
-import { guests, menu, order, hasGuest, canPat, CLOSE, type Game } from '../game/cafe'
+import {
+  Lightbulb,
+  LightbulbOff,
+  MoonStar,
+  RotateCcw,
+  ShoppingBasket,
+  Sprout,
+  Stars,
+} from 'lucide-react'
+import { guests, menu, order, hasGuest, canPat, type Game } from '../game/cafe'
 
 const artRoot = process.env.NEXT_PUBLIC_ART_VERSION
   ? '/art/' + process.env.NEXT_PUBLIC_ART_VERSION + '/'
@@ -88,6 +96,7 @@ export function Scene({
   add,
   shop,
   close,
+  restart,
   plant,
   active,
   toast,
@@ -110,6 +119,7 @@ export function Scene({
   add: (i: number) => void
   shop: () => void
   close: () => void
+  restart: () => void
   plant: () => void
   feed: () => void
   light: () => void
@@ -168,10 +178,10 @@ export function Scene({
         draggable={false}
         fetchPriority="high"
       />
-      <div className="status">
-        <i />
-        {s.clock === CLOSE ? (en ? 'Closing' : '准备打烊') : en ? 'Open' : '营业中'}
-      </div>
+      <button className="status restart-btn" onClick={restart}>
+        <RotateCcw size={17} strokeWidth={2.6} />
+        {en ? 'Restart' : '重新开始'}
+      </button>
       <div className="shade" />
       {r === 'garden' &&
         s.today.planted !== null &&
@@ -253,6 +263,9 @@ export function Scene({
               o.items.map((n, i) => <Art id={menu[n].id} key={i} />)
             )}
           </span>
+          {o.withFriend && (
+            <Art id={'guest' + ((o.guest + 1) % guests.length)} className="guest-friend" />
+          )}
           <Art id={'guest' + o.guest} className="figure" />
         </Move>
       )}

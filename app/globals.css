@@ -2392,3 +2392,38 @@ main[lang='en'] .wish b {
 main[lang='en'] {
   font-feature-settings: 'palt' 1;
 }
+.restart-btn {
+  background: #fff3c8;
+  color: var(--ink);
+}
+.restart-menu .soft {
+  width: 100%;
+  margin-top: 10px;
+}
+.restart-menu .balance .art:first-child {
+  width: 2em;
+  height: 2em;
+}
+.restart-till {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin: 13px auto 0;
+  padding: 8px 15px;
+  font-size: 15px;
+}
+.visitor .guest-friend {
+  position: absolute;
+  left: 72%;
+  bottom: 8%;
+  width: 94%;
+  height: 91%;
+  z-index: -1;
+}
+@media (max-width: 760px) {
+  .restart-btn svg {
+    width: 14px;
+    height: 14px;
+  }
+}

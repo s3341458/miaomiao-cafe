@@ -3,7 +3,11 @@ import assert from 'node:assert/strict'
 import {
   accounts,
   adopt,
-  attendance,
+  extraGuests,
+  takeOrder,
+  awaitingGuest,
+  waitForGuest,
+  morningFor,
   available,
   berries,
   buy,
@@ -37,8 +41,9 @@ import { discover, flip, secrets } from '../game/discovery'
 import { readPreferences } from '../game/sound'
 
 function register(s: Game, garden = false): Game {
+  s = waitForGuest(s)
   assert.ok(hasGuest(s))
-  const ready = cook({ ...s, phase: 'cooking', tray: order(s).items })
+  const ready = cook({ ...takeOrder(s), tray: order(s).items })
   assert.equal(ready.phase, 'ready')
   const till = serve({ ...ready, room: garden ? 'garden' : 'cafe' })
   assert.ok(till.payment)
@@ -52,8 +57,8 @@ const sale = (s: Game, garden = false) => pay(register(s, garden))
 
 test('new and untouched old cafés start empty, existing progress and explicit language survive', () => {
   const s = start()
-  assert.deepEqual([s.cash, s.cats.length, s.stock, attendance(s)], [0, 0, 6, 4])
-  assert.equal(adopt(s, 0), s)
+  assert.deepEqual([s.cash, s.cats.length, s.stock, extraGuests(s)], [100, 0, 6, 0])
+  assert.equal(adopt(s, 0).cash, 90)
   const old = { ...s, cats: undefined, bond: [0], hats: [-1], cash: 60 }
   assert.deepEqual(restore(JSON.stringify(old)), s)
   const played = restore(JSON.stringify({ ...old, day: 2, cash: 41, bond: [1, 2], hats: [-1, 2] }))
@@ -62,7 +67,7 @@ test('new and untouched old cafés start empty, existing progress and explicit l
     played.cats.map((c) => c.id),
     [0, 1],
   )
-  assert.equal(restore('bad json').cash, 0)
+  assert.equal(restore('bad json').cash, 100)
   assert.equal(readPreferences(null).language, 'en')
   assert.equal(readPreferences('{"voice":"zh"}').language, 'en')
   assert.equal(readPreferences('{"language":"zh"}').language, 'zh')
@@ -73,13 +78,13 @@ test('checkout keeps the order open, allows corrections and records any extra co
   assert.equal(closeDay(p), p)
   const angry = settle(p)
   assert.equal(angry.payment?.reaction, 'angry')
-  assert.equal(angry.cash, 0)
+  assert.equal(angry.cash, 100)
   assert.deepEqual(restore(JSON.stringify(angry)), angry)
-  assert.equal(pay(angry).cash, 10)
+  assert.equal(pay(angry).cash, 110)
   const honest = pay(p, 2)
   assert.equal(honest.payment?.reaction, 'honest')
   const first = pay(honest)
-  assert.equal(first.cash, 11)
+  assert.equal(first.cash, 111)
   assert.equal(settle(first), first)
   const next = register(first),
     short = pay(next, 2)
@@ -97,17 +102,17 @@ test('daily food, guest visits, litter, vaccines, vet visit, prescription and re
   assert.equal(feed(s, 0), s)
   assert.equal(accounts(s).food, 0)
   assert.equal(accounts(s).net, net)
-  assert.equal(attendance(s), 6)
+  assert.equal(extraGuests(s), 2)
   s = vetVisit(s, 0)
   assert.equal(s.today.vet, 2)
   assert.equal(vetVisit(s, 0), s)
-  s = { ...s, room: 'cafe', litter: 3 }
+  s = { ...waitForGuest(s), room: 'cafe', litter: 3 }
   assert.equal(patVisit(s, 0), s)
   s = patVisit(scoop(s), 0)
   assert.equal(patVisit(s, 0), s)
   assert.equal(s.today.patIncome, 4)
   const d2 = closeDay(s)
-  assert.equal(attendance(d2), 4)
+  assert.equal(extraGuests(d2), 0)
   assert.equal(accounts(d2).food, 1)
   const d3 = closeDay(sale(d2))
   assert.equal(d3.cats[0].health, 'sick')
@@ -138,22 +143,22 @@ test('expansion is paid, unique adoptions are gated by progress and capacity', (
   assert.deepEqual(restore(JSON.stringify(s)), s)
 })
 test('a loss blocks advancement, debt rolls over without being expensed twice and can be paid off', () => {
-  const loss = closeDay(start())
+  const loss = closeDay({ ...start(), cash: 0 })
   assert.equal(loss.debt, 7)
   assert.equal(accounts(loss).net, -7)
   const safe = closeDay(sale(sale(loss)))
   assert.equal(safe.debt, 0)
   assert.equal(safe.cash, safe.history[0].net - 7)
-  const credit = buy({ ...start(), stock: 0 }, 'small')
+  const credit = buy({ ...start(), cash: 0, stock: 0 }, 'small')
   assert.equal(credit.debt, 3)
   assert.equal(accounts(credit).closing, -10)
   assert.equal(accounts(credit).net, -10)
   const full = adopt(sale(sale(sale(start()))), 0)
   assert.ok(passed(full))
-  assert.ok(!passed(buyFood(full, full.cash)))
+  assert.ok(!passed(buyFood(full, 20)))
 })
 test('all levels can be earned with real orders starting at zero, including sick days and additional cats', () => {
-  let s = start()
+  let s = { ...start(), cash: 0 }
   for (let day = 1; day <= 25 && s.level < levels.length; day++) {
     const opening = s.cash - s.debt
     const goal = levels[s.level]
@@ -167,7 +172,8 @@ test('all levels can be earned with real orders starting at zero, including sick
       s = feed(buyFood({ ...s, room: 'lounge' }, 1), i)
       s = care(scoop(s), i, true)
     }
-    while (hasGuest(s)) {
+    while (s.clock < CLOSE) {
+      s = waitForGuest(s)
       if (s.stock < order(s).items.length) s = buy(s, 'large')
       s = sale(s, s.garden)
       if (!s.cats.length) s = feed(buyFood(adopt(s, 0), 1), 0)
@@ -188,7 +194,7 @@ test('all levels can be earned with real orders starting at zero, including sick
 test('wrong recipes, late orders, repeat play and repeat petting cannot duplicate rewards', () => {
   const s: Game = { ...start(), phase: 'cooking', tray: [1, 1] }
   assert.equal(cook(s), s)
-  const late = { ...s, tray: order(s).items, clock: CLOSE - 1 }
+  const late = { ...s, tray: order(s).items, clock: CLOSE }
   assert.equal(cook(late), late)
   let cat = feed(buyFood(adopt(sale(start()), 0), 1), 0)
   cat = care(care(cat, 0, false), 0, true)
@@ -239,4 +245,56 @@ test('tomorrow’s reserve counts base bills and only the bowls still needed', (
   const stocked = buyFood(s, 2)
   assert.equal(reserve(stocked), 7)
   assert.equal(reserve(stocked), accounts(closeDay(stocked)).due)
+})
+
+test('guests keep arriving in timed waves without cats or cash until the last checkout', () => {
+  let s: Game = { ...start(), cash: 0, stock: 0 }
+  const gaps: number[] = []
+  while (s.clock < CLOSE) {
+    if (awaitingGuest(s)) {
+      assert.equal(hasGuest(s), false)
+      assert.equal(takeOrder(s), s)
+      gaps.push(s.nextArrival - s.clock)
+      s = waitForGuest(s)
+    }
+    assert.ok(hasGuest(s))
+    if (s.stock < order(s).items.length) s = buy(s, 'small')
+    s = sale(s)
+  }
+  assert.deepEqual(gaps.slice(0, 3), [30, 15, 45])
+  assert.ok(s.today.served > 4)
+  assert.equal(s.clock, CLOSE)
+  assert.equal(hasGuest(s), false)
+  assert.equal(takeOrder(s), s)
+  const last = register({ ...start(), clock: CLOSE - 15 })
+  assert.equal(last.clock, CLOSE)
+  assert.equal(hasGuest(last), true)
+  assert.equal(hasGuest(pay(last)), false)
+  assert.equal(hasGuest(closeDay(s)), true)
+})
+test('companions are counted and feeding during preparation cannot change an accepted order', () => {
+  const cat = buyFood(adopt(start(), 0), 1)
+  const accepted = takeOrder(cat)
+  const lateFeed = feed({ ...accepted, room: 'lounge' }, 0)
+  assert.deepEqual(order(lateFeed), order(accepted))
+  const pair = feed(cat, 0)
+  assert.equal(order(pair).withFriend, true)
+  assert.equal(order(pair).items.length, 3)
+  const first = sale(pair)
+  assert.equal(first.today.friends, 1)
+  assert.equal(order(sale(first)).withFriend, false)
+})
+test('morning checkpoints survive refresh, old games keep their progress and capital is not profit', () => {
+  const first = start()
+  assert.equal(accounts(first).income, 0)
+  assert.equal(accounts(first).net, -7)
+  const opening = closeDay(sale(adopt(first, 0)))
+  const current = sale(opening)
+  const raw = JSON.stringify({ ...current, morning: opening })
+  assert.deepEqual(restore(raw), current)
+  assert.deepEqual(morningFor(raw, current), opening)
+  assert.equal(morningFor(JSON.stringify(current), current), null)
+  const old = { ...first, cash: 0, withFriend: undefined }
+  assert.equal(restore(JSON.stringify(old)).cash, 100)
+  assert.equal(restore(JSON.stringify({ ...old, stock: 0 })).cash, 0)
 })

@@ -26,6 +26,7 @@ const english: Record<string, string> = {
   租下花园露台: 'Rent the garden',
   猫咪图鉴: 'My cats',
   小店长手册: 'How to play',
+  重新开始: 'Restart',
   '重新开始？': 'Start over?',
   露台草莓园: 'Berry patch',
   小份食材: 'Small pack',

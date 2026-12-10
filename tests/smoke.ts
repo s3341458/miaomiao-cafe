@@ -88,7 +88,8 @@ async function check() {
     assert.equal(await page.locator('.kitten').count(), 0)
     await shot('empty')
     await noChinese()
-    await click('Earn coins')
+    assert.equal((await state()).cash, 100)
+    await click('Café')
     await click('Take order')
     await click('Lights off')
     await click('Open fridge')
@@ -114,7 +115,10 @@ async function check() {
     await page.locator('dialog .language').click()
     await click('Give change')
     assert.deepEqual((await sound()).voices, [])
-    assert.equal((await state()).cash, 10)
+    assert.equal((await state()).cash, 110)
+    await shot('next-guest')
+    await click('Skip the wait')
+    assert.equal((await state()).clock, 630)
     await click('Settings')
     await page.locator('.narration').click()
     await close()
@@ -193,7 +197,20 @@ async function check() {
     await shot('mobile-serve')
     await page.locator('.visitor').click()
     await shot('mobile-till')
+    await click('Add coin 1')
+    await page.locator('.restart-till').click()
+    await click('Keep playing')
+    assert.deepEqual((await state()).payment?.coins, [1])
+    await page.reload({ waitUntil: 'networkidle' })
+    await page.locator('.restart-till').click()
+    await shot('restart')
+    await click('Restart today')
+    assert.deepEqual(await state(), next)
+    await make()
+    await page.locator('.visitor').click()
     await pay()
+    await btn('Take order').waitFor({ timeout: 9000 })
+    assert.equal((await state()).clock, 630)
     await click('Cat Room')
     await shot('mobile-lounge')
     await click('中文')
@@ -229,9 +246,44 @@ async function check() {
     assert.equal((await state()).cats[0].health, 'well')
     await click('Settings')
     await click('Erase progress and start over')
-    await click('Erase progress')
+    await click('Keep playing')
+    assert.equal((await state()).day, 4)
+    await click('中文')
+    await click('重新开始')
+    await click('从第一天重新开始')
+    await click('确认清除')
+    await page.reload({ waitUntil: 'networkidle' })
+    await click('English')
     assert.equal((await state()).cats.length, 0)
-    assert.equal((await state()).cash, 0)
+    assert.equal((await state()).cash, 100)
+    const empty = await state()
+    await page.evaluate(
+      ([k, v]) => localStorage.setItem(k, v),
+      [
+        key,
+        JSON.stringify({
+          ...empty,
+          cash: 0,
+          stock: 0,
+          clock: 1005,
+          today: { ...empty.today, served: 9 },
+        }),
+      ],
+    )
+    await page.reload({ waitUntil: 'networkidle' })
+    await click('Take order')
+    await click('Buy supplies')
+    await page.locator('.product').nth(1).click()
+    for (const i of order(await state()).items) await page.locator('.dish').nth(i).click()
+    await click('Take to guest')
+    await page.locator('.visitor').click()
+    await pay()
+    assert.equal((await state()).clock, 1020)
+    await click('Review bills')
+    await click('Pay & close')
+    await close()
+    await btn('Take order').waitFor()
+    assert.equal((await state()).day, 2)
     assert.deepEqual(errors, [])
     console.log(
       'PASS: desktop + mobile, media, shop, four rooms, four secrets, complete day, saved progress',

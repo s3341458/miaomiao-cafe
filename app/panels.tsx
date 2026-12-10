@@ -24,8 +24,8 @@ import {
   order,
   passed,
   pets,
-  attendance,
   hasGuest,
+  awaitingGuest,
   capacity,
   hungry,
   serviceTime,
@@ -111,15 +111,32 @@ export function Ticket({
   const { en, t } = useLanguage()
   const o = order(s),
     cooking = s.phase === 'cooking'
+  if (awaitingGuest(s))
+    return (
+      <section className="panel slow next-arrival">
+        <Art id={'guest' + o.guest} />
+        <h2>
+          {en ? 'Next guest' : '下一位客人'} · {time(s.nextArrival)}
+        </h2>
+        <p>
+          {en
+            ? 'Someone is on the way. You can feed the cats or stock up.'
+            : '客人正在路上，趁现在喂喂猫、补补货吧。'}
+        </p>
+        <button className="primary" onClick={main}>
+          {en ? 'Skip the wait' : '等下一位'} <ArrowRight />
+        </button>
+      </section>
+    )
   if (!hasGuest(s))
     return (
       <section className="panel slow">
         <Art id="shop" />
-        <h2>{en ? 'No more guests' : '客人都走啦'}</h2>
+        <h2>{en ? 'Closing time' : '到打烊时间啦'}</h2>
         <p>
           {en
-            ? 'Feed your cats to attract guests, or check your bills before closing.'
-            : '喂饱猫咪能多吸引客人，也可以去看看账单准备打烊。'}
+            ? 'It’s 17:00. Settle today’s bills to open again tomorrow.'
+            : '现在是 17:00，结清今天的账单，明天再开门吧。'}
         </p>
         <button className="primary" onClick={main}>
           {en ? 'Review bills' : '查看账单'}
@@ -144,7 +161,7 @@ export function Ticket({
                 : '客人订单'}
         </h2>
         <span className="serial">
-          {s.today.served + 1} / {attendance(s)}
+          {o.withFriend ? (en ? '2 guests' : '两位客人') : '#' + (s.today.served + 1)}
         </span>
       </div>
       <div className="ticket-body">
@@ -360,7 +377,7 @@ export function Ledger({
           ? (en
               ? 'Earn ' + -a.net + ' more to break even today. '
               : '今天再赚 ' + -a.net + ' 枚就能保本。') +
-            (hasGuest(s)
+            (hasGuest(s) || awaitingGuest(s)
               ? en
                 ? 'The next order pays ' + order(s).price + ' before tips.'
                 : '下一单餐费有 ' + order(s).price + ' 枚，小费另算。'
@@ -504,8 +521,8 @@ export function CatPanel({
         <h2>{en ? 'Your first cat' : '第一只猫咪'}</h2>
         <p>
           {en
-            ? 'Sell treats to earn 10 coins. Then bring a cat home!'
-            : '卖糕点赚到 10 枚金币，就可以领养第一只猫啦！'}
+            ? 'Adoption costs 10 coins. Save a coin for food each day!'
+            : '领养需要 10 枚金币，记得每天留 1 枚买猫粮！'}
         </p>
         <button className="primary" onClick={s.cash < 10 ? go : adopt}>
           {s.cash < 10 ? (en ? 'Earn coins' : '去赚钱') : en ? 'Adopt a cat' : '领养猫咪'}

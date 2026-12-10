@@ -174,8 +174,8 @@ export function Adoption({ s, apply, select }: { select: (i: number) => void } &
       </div>
       <p>
         {en
-          ? 'A fed, healthy cat brings 2 extra guests. Each cat eats 1 bowl a day.'
-          : '每只健康、吃饱的猫能多吸引 2 位客人。每天要吃 1 份猫粮。'}
+          ? 'Each fed, healthy cat can bring a friend along on 2 orders a day. Save 1 bowl per cat.'
+          : '每只健康、吃饱的猫每天能让两桌客人各多带一位朋友。每只猫每天吃 1 份猫粮。'}
       </p>
       {full && slots < pets.length && (
         <div className="upgrade">

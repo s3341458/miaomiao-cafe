@@ -10,6 +10,7 @@ import {
   LockKeyhole,
   Music2,
   Music4,
+  RotateCcw,
   Settings,
   ShoppingBasket,
   Volume2,
@@ -32,6 +33,8 @@ import {
   serve,
   settle,
   hasGuest,
+  awaitingGuest,
+  waitForGuest,
   patVisit,
   working,
   scoop,
@@ -45,6 +48,9 @@ import {
   passed,
   pets,
   restore,
+  morningFor,
+  takeOrder,
+  type Game,
   roomIds,
   rooms,
   serviceTime,
@@ -88,6 +94,7 @@ const titles = {
   welcome: '解锁新猫咪！',
   cats: '猫咪图鉴',
   help: '小店长手册',
+  restart: '重新开始',
   reset: '重新开始？',
   berry: '露台草莓园',
 }
@@ -156,6 +163,8 @@ function Cafe({
   const { en, t, cat } = useLanguage()
 
   const [s, set] = useState(start)
+  const [morning, saveMorning] = useState<Game | null>(start)
+  const [round, bumpRound] = useState(0)
   const [unsaved, storageError] = useState(false)
   const [panel, open] = useState<Panel | null>(null)
   const [toast, say] = useState('')
@@ -175,10 +184,13 @@ function Cafe({
   const needsVet = s.cats.findIndex((c) => c.health === 'sick' || c.health === 'medicine')
   const needsFood = s.cats.findIndex((_, i) => !d.fed.includes(i))
   const needsAttention = needsVet >= 0 || needsFood >= 0 || s.litter >= 3
-  const shown = s.payment ? 'till' : panel
+  const shown = panel === 'restart' || panel === 'reset' ? panel : s.payment ? 'till' : panel
   useEffect(() => {
     try {
-      set(restore(localStorage.getItem(key)))
+      const raw = localStorage.getItem(key)
+      const game = restore(raw)
+      set(game)
+      saveMorning(morningFor(raw, game))
     } catch {
       storageError(true)
     }
@@ -192,12 +204,12 @@ function Cafe({
   useEffect(() => {
     if (!loaded) return
     try {
-      localStorage.setItem(key, JSON.stringify(s))
+      localStorage.setItem(key, JSON.stringify({ ...s, morning }))
       localStorage.setItem(key + '-prefs', JSON.stringify(prefs))
     } catch {
       storageError(true)
     }
-  }, [loaded, s, prefs])
+  }, [loaded, s, prefs, morning])
   useEffect(() => {
     const visibility = () => {
       music(!document.hidden && prefs.music && started.current)
@@ -210,6 +222,15 @@ function Cafe({
     say('')
     notify('')
   }, [en])
+  // Only advance idle time. A guest waits patiently through meals, checkout and dialogs.
+  const waiting = awaitingGuest(s)
+  useEffect(() => {
+    if (!loaded || !waiting || shown) return
+    const id = window.setInterval(() => {
+      if (!document.hidden) set((previous) => waitForGuest(previous, 15))
+    }, 2000)
+    return () => window.clearInterval(id)
+  }, [loaded, waiting, shown])
   function flash(msg: string) {
     clearTimeout(timer.current)
     say(msg)
@@ -241,6 +262,16 @@ function Cafe({
     open(null)
     silence()
     notify('')
+  }
+  function restart(next: Game) {
+    clearTimeout(timer.current)
+    set(next)
+    saveMorning(next)
+    bumpRound((n) => n + 1)
+    select(0)
+    celebrate(0)
+    say('')
+    hide()
   }
   function go(r: Room) {
     silence()
@@ -322,6 +353,11 @@ function Cafe({
       set(serve(s))
       return
     }
+    if (awaitingGuest(s)) {
+      set(waitForGuest(s))
+      say('')
+      return
+    }
     if (!hasGuest(s)) {
       open('close')
       return
@@ -331,7 +367,7 @@ function Cafe({
       return
     }
     if (s.phase === 'waiting') {
-      set({ ...s, room: 'kitchen', phase: 'cooking', tray: [] })
+      set(takeOrder(s))
       talk(describeOrder(s))
       sound('tap')
       flash(en ? 'Tap treats or drag them onto the tray.' : '按订单点选餐点，或拖到餐盘上')
@@ -511,6 +547,7 @@ function Cafe({
   }
   function finish() {
     const next = closeDay(s)
+    saveMorning(next)
     set(next)
     select(Math.max(0, next.bond.length - 1))
     celebrate(0)
@@ -576,12 +613,13 @@ function Cafe({
         </header>
         <div className="board">
           <Scene
-            key={s.room + '-' + s.day + '-' + d.served + '-' + s.ticket}
+            key={round + '-' + s.room + '-' + s.day + '-' + d.served + '-' + s.ticket}
             s={s}
             main={main}
             add={add}
             pet={pet}
             shop={() => open('shop')}
+            restart={() => open('restart')}
             close={() => open('close')}
             plant={() => open('berry')}
             active={active}
@@ -665,8 +703,50 @@ function Cafe({
         )}
       </div>
       {shown && (
-        <Modal title={t(titles[shown])} close={hide} locked={!!s.payment}>
-          {s.payment && <Cashier s={s} update={(payment) => set({ ...s, payment })} send={settleBill} />}
+        <Modal key={shown} title={t(titles[shown])} close={hide} locked={shown === 'till'}>
+          {shown === 'till' && (
+            <>
+              <Cashier s={s} update={(payment) => set({ ...s, payment })} send={settleBill} />
+              <button className="restart-till" onClick={() => open('restart')}>
+                <RotateCcw size={16} />
+                {en ? 'Restart' : '重新开始'}
+              </button>
+            </>
+          )}
+          {panel === 'restart' && (
+            <div className="restart-menu">
+              {morning ? (
+                <>
+                  <p>
+                    {en
+                      ? 'Go back to 09:00 on day ' + morning.day + '? This undoes only today’s actions.'
+                      : '回到第 ' + morning.day + ' 天早上 09:00？只会撤销今天的操作。'}
+                  </p>
+                  <div className="balance">
+                    <Art id="sun" />
+                    {en ? 'Cats' : '猫咪'} {morning.cats.length}
+                    <Coin>{morning.cash}</Coin>
+                  </div>
+                  <button className="primary" onClick={() => restart(morning)}>
+                    <RotateCcw />
+                    {en ? 'Restart today' : '重开今天'}
+                  </button>
+                </>
+              ) : (
+                <p>
+                  {en
+                    ? 'This older save has no morning checkpoint. Restart today will be available tomorrow.'
+                    : '旧存档没有今天早上的记录，下一天就能重开当天了。'}
+                </p>
+              )}
+              <button className="soft" onClick={hide}>
+                {en ? 'Keep playing' : '继续玩'}
+              </button>
+              <button className="reset" onClick={() => open('reset')}>
+                {en ? 'Start over from day 1' : '从第一天重新开始'}
+              </button>
+            </div>
+          )}
           {panel === 'adopt' && <Adoption s={s} apply={apply} select={select} />}
           {panel === 'food' && <FoodShop s={s} apply={apply} />}
           {panel === 'vet' && current && <Vet s={s} slot={active} apply={apply} talk={talk} />}
@@ -754,23 +834,14 @@ function Cafe({
             <>
               <p>
                 {en
-                  ? 'This will erase your cats, coins and levels on this device. Start again from day one?'
-                  : '将清除这台设备上的猫咪、金币和所有关卡进度。确定要从第一天开始吗？'}
+                  ? 'Erase this café and all its progress? Your new café starts with 100 coins and no cats.'
+                  : '将清除这家店的全部进度。新店有 100 枚金币，0 只猫。确定从第一天开始吗？'}
               </p>
               <div className="choice-row">
                 <button className="primary" onClick={hide}>
                   {en ? 'Keep playing' : '继续玩'}
                 </button>
-                <button
-                  className="soft"
-                  onClick={() => {
-                    set(start())
-                    select(0)
-                    celebrate(0)
-                    say('')
-                    hide()
-                  }}
-                >
+                <button className="soft" onClick={() => restart(start())}>
                   {en ? 'Erase progress' : '确认清除'}
                 </button>
               </div>
@@ -789,12 +860,13 @@ function Cafe({
                     tray, then hand it over.
                   </p>
                   <p>
-                    3. Start with no cats. Sell treats to save 10 coins, then adopt your first cat in the
-                    Cat Room. Winning a level unlocks a new cat for adoption.
+                    3. Start with 100 coins and no cats. Adopt your first cat for 10 coins in the Cat
+                    Room. Winning a level unlocks a new cat for adoption.
                   </p>
                   <p>
-                    4. Buy food and feed each cat once a day. A fed, healthy cat brings two more guests.
-                    They pay 4 coins for a petting visit. Scoop the litter and let tired cats rest.
+                    4. Buy food and feed each cat once a day. Guests arrive about 30 game minutes after
+                    checkout until 17:00. Healthy, fed cats attract friends. They pay 4 coins for a
+                    petting visit. Scoop the litter and let tired cats rest.
                   </p>
                   <p>
                     5. Visit the vet for vaccinations. If a cat feels sick, visit the vet and follow
@@ -810,11 +882,11 @@ function Cafe({
                   <p>① 营业时间 09:00–17:00。点客人接单，选齐餐点后点餐盘，再点客人送餐。</p>
                   <p>② 看账单和客人递来的钱。点硬币放进找零盘，再把零钱交给客人。</p>
                   <p>
-                    ③ 开始没有猫咪。先卖糕点赚 10
-                    枚，去猫咪乐园领养第一只猫。过关会解锁更多可领养的猫咪。
+                    ③ 开店有 100 枚启动金币，去猫咪乐园花 10 枚领养第一只猫。过关会解锁更多可领养的猫咪。
                   </p>
                   <p>
-                    ④ 每天买猫粮，每只猫吃一份。吃饱又健康的猫多吸引两位客人，客人摸猫付 4
+                    ④ 每天买猫粮，每只猫吃一份。结账后平均过 30 分钟来下一桌，直到
+                    17:00。健康吃饱的猫还能吸引客人结伴来，客人摸猫付 4
                     枚。记得铲猫砂，猫累了就让它休息。
                   </p>
                   <p>
