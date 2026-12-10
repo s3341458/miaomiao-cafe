@@ -1,10 +1,12 @@
-name: Cafe checks
+name: Kitty Café checks and release
 on:
   pull_request:
   push:
     branches: [main]
+    tags: ['cafe-v*']
 permissions:
   contents: read
+
 jobs:
   game:
     runs-on: ubuntu-latest
@@ -12,18 +14,56 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: 1
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      - run: npm run build
+      - run: npm run build:site
       - run: npx playwright install --with-deps chromium
-      - name: Play a full day on desktop and mobile
+      - name: Play a full day on the static export
         run: |
-          npm run start -- -H 127.0.0.1 -p 3150 &
+          python3 -m http.server 3150 --bind 127.0.0.1 --directory out >/dev/null 2>&1 &
           curl --retry 15 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:3150/ -o /dev/null
           npm run smoke
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cafe-v')
+        with:
+          name: kitty-cafe
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: game
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cafe-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: kitty-cafe-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: kitty-cafe
+          path: out/
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd
+        with:
+          aws-region: us-east-1
+          role-to-assume: arn:aws:iam::340854501236:role/miaomiao-cafe-publisher
+          role-session-name: cafe-${{ github.run_id }}
+          allowed-account-ids: '340854501236'
+      - name: Publish the verified build and check the live site
+        run: bash scripts/publish-site.sh

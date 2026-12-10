@@ -4,8 +4,12 @@ import { useRef, useState, type ReactNode, type PointerEvent } from 'react'
 import { Lightbulb, LightbulbOff, MoonStar, ShoppingBasket, Sprout, Stars } from 'lucide-react'
 import { guests, menu, order, hasGuest, canPat, CLOSE, type Game } from '../game/cafe'
 
+const artRoot = process.env.NEXT_PUBLIC_ART_VERSION
+  ? '/art/' + process.env.NEXT_PUBLIC_ART_VERSION + '/'
+  : '/art/'
+
 export function Art({ id, alt = '', className = '' }: { id: string; alt?: string; className?: string }) {
-  return <img src={'/art/' + id + '.webp'} alt={alt} draggable={false} className={'art ' + className} />
+  return <img src={artRoot + id + '.webp'} alt={alt} draggable={false} className={'art ' + className} />
 }
 export function Coin({ children }: { children: ReactNode }) {
   return (
@@ -159,7 +163,7 @@ export function Scene({
       <img
         key={r}
         className="room-art"
-        src={'/art/' + (inLounge && s.extension ? 'playground' : r) + '.webp'}
+        src={artRoot + (inLounge && s.extension ? 'playground' : r) + '.webp'}
         alt=""
         draggable={false}
         fetchPriority="high"

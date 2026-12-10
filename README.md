@@ -1,5 +1,7 @@
 # Kitty Café · 猫猫咖啡馆
 
+[打开猫猫咖啡馆](https://cat-cafe.theyucheng.com/)
+
 用 Next.js 和 React 制作的单人经营游戏。孩子和招待员小之一起开店，通过真实的订单、收银、采购和照顾猫咪学习怎么保本。游戏默认英文，点顶部或弹窗里的「中文」可同时切换界面和语音，选择会保存在本机。
 
 ## 第一天怎么玩
@@ -21,7 +23,7 @@
 
 ## 本地运行和部署准备
 
-装有 Node.js 22 和 npm 的 Mac 可以双击「打开猫猫咖啡馆.command」，随后在本机浏览器游玩。也可以运行 `npm ci` 后用 `npm run dev` 开发。生产构建为 `npm run build`，启动为 `npm run start`。支持 Next.js 的平台可使用仓库根目录和默认构建命令。无需数据库、密钥或环境变量。CI 只检查代码。
+装有 Node.js 22 和 npm 的 Mac 可以双击「打开猫猫咖啡馆.command」，随后在本机浏览器游玩。也可以运行 `npm ci` 后用 `npm run dev` 开发。生产构建为 `npm run build`，启动为 `npm run start`。支持 Next.js 的平台可使用仓库根目录和默认构建命令。无需数据库、密钥或环境变量。日常开发和本机启动器使用 Next.js 服务模式。
 
 字体和美术素材随项目提供。Web Audio 在第一次交互后播放配乐。自动朗读、音乐和音效可分别开关。实际朗读依赖设备可用的语音。进度和偏好保存在当前浏览器、当前站点的 localStorage 中。清除站点数据会移除存档。已玩的旧档保留进度，未开始的旧档迁移为空店。没有账号、广告、支付或分析脚本。
 
@@ -30,3 +32,11 @@
 - `npm run typecheck` 检查 TypeScript。`npm test` 验证经营规则、存档迁移、全部关卡和成本。
 - `npm run smoke` 使用本机 Chrome 和已启动的游戏服务，默认访问 `http://127.0.0.1:3150`，可用 `URL` 覆盖。CI 使用 Playwright Chromium。截图保存到忽略的 test-results 目录。
 - 新猫在 `game/cafe.ts` 中追加，按稳定序号配套透明 WebP、下一级目标、扩建容量和费用。猫的品种编号和领养顺序分开保存。翻译在 `app/language.tsx` 及对应组件中，房间彩蛋在 `game/discovery.ts`，配乐与朗读在 `game/sound.ts`。
+
+## 发布到 AWS
+
+正式站点是 [cat-cafe.theyucheng.com](https://cat-cafe.theyucheng.com/)。游戏进度按网站保存，本地和正式站不共享进度。
+
+- 站点资源由 `us-east-1` 的 `miaomiao-cafe` 栈管理。模板 `infra/site.yml` 使用个人网站的公共托管区、ACM 证书、CloudFront 和私有 S3。GitHub Actions 通过现有 OIDC 提供商获取限于本项目发布标签、存储桶和分发的权限。
+- PR 和 main 运行类型检查、经营测试、静态构建及浏览器试玩。用 `npm run build:site` 可在本地生成 `out/`，然后在该目录用静态 HTTP 服务预览。切回本机服务前重新运行 `npm run build`。
+- 获准发布后，在通过检查的提交上创建新的版本标签，例如 `git tag cafe-v1.0.1 <commit>`，再执行 `git push origin refs/tags/cafe-v1.0.1`。工作流先验证同一份静态产物，再发布带版本的图片、脚本和样式，最后更新首页、刷新缓存并核对线上文件。回退时用新的发布标签指向已验证的历史版本。
