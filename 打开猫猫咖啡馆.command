@@ -4,7 +4,7 @@ cd "${0:A:h}"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 url=http://127.0.0.1:3150
 is_ready() {
-  curl --max-time 2 -fsS "$url" 2>/dev/null | grep -q '猫猫咖啡馆'
+  curl --max-time 2 -fsS "$url" 2>/dev/null | grep -q 'Kitty Café'
 }
 if is_ready; then
   open "$url"

@@ -1,3 +1,4 @@
+import { useLanguage, LanguageButton } from './language'
 import { useEffect, useRef, type ReactNode } from 'react'
 import {
   ArrowRight,
@@ -12,9 +13,9 @@ import {
 } from 'lucide-react'
 import {
   accounts,
+  reserve,
   eventTip,
   playTip,
-  lighting,
   wish,
   describeOrder,
   guests,
@@ -23,7 +24,10 @@ import {
   order,
   passed,
   pets,
-  quiz,
+  attendance,
+  hasGuest,
+  capacity,
+  hungry,
   serviceTime,
   tasks,
   time,
@@ -36,11 +40,14 @@ export function Modal({
   title,
   close,
   children,
+  locked = false,
 }: {
+  locked?: boolean
   title: string
   close: () => void
   children: ReactNode
 }) {
+  const { en } = useLanguage()
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const el = dialog.current!
@@ -53,33 +60,35 @@ export function Modal({
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault()
-        close()
+        if (!locked) close()
       }}
       onClick={(e) => {
-        if (e.target === dialog.current) close()
+        if (!locked && e.target === dialog.current) close()
       }}
     >
       <article>
         <div className="heading">
           <h2>{title}</h2>
-          <button className="circle" onClick={close} aria-label="关闭">
-            <X />
-          </button>
+          <LanguageButton />
+          {!locked && (
+            <button className="circle" onClick={close} aria-label={en ? 'Close' : '关闭'}>
+              <X />
+            </button>
+          )}
         </div>
         {children}
       </article>
     </dialog>
   )
 }
-export function Replay({ words, talk }: { words: Pair; talk: (p: Pair, v: 'zh' | 'en') => void }) {
+type Talk = (p: Pair, manual?: boolean) => void
+export function Replay({ words, talk }: { words: Pair; talk: Talk }) {
+  const { en } = useLanguage()
   return (
     <span className="replay">
-      <button aria-label="中文朗读" onClick={() => talk(words, 'zh')}>
-        <Volume2 />中
-      </button>
-      <button aria-label="Read in English" onClick={() => talk(words, 'en')}>
+      <button aria-label={en ? 'Read aloud' : '朗读'} onClick={() => talk(words, true)}>
         <Volume2 />
-        EN
+        {en ? 'Listen' : '听一听'}
       </button>
     </span>
   )
@@ -96,33 +105,63 @@ export function Ticket({
   main: () => void
   swap: () => void
   reset: () => void
-  talk: (p: Pair, v: 'zh' | 'en') => void
+  talk: Talk
   action: string
 }) {
+  const { en, t } = useLanguage()
   const o = order(s),
     cooking = s.phase === 'cooking'
+  if (!hasGuest(s))
+    return (
+      <section className="panel slow">
+        <Art id="shop" />
+        <h2>{en ? 'No more guests' : '客人都走啦'}</h2>
+        <p>
+          {en
+            ? 'Feed your cats to attract guests, or check your bills before closing.'
+            : '喂饱猫咪能多吸引客人，也可以去看看账单准备打烊。'}
+        </p>
+        <button className="primary" onClick={main}>
+          {en ? 'Review bills' : '查看账单'}
+        </button>
+      </section>
+    )
   return (
     <section className="ticket panel">
       <div className="ticket-title">
         <ClipboardList strokeWidth={2.6} />
-        <h2>{cooking ? '准备餐点' : s.phase === 'ready' ? '可以送餐啦' : '客人订单'}</h2>
-        <span className="serial">#{String(s.today.served + 1).padStart(2, '0')}</span>
+        <h2>
+          {cooking
+            ? en
+              ? 'Make treats'
+              : '准备餐点'
+            : s.phase === 'ready'
+              ? en
+                ? 'Ready to serve!'
+                : '可以送餐啦'
+              : en
+                ? 'Guest order'
+                : '客人订单'}
+        </h2>
+        <span className="serial">
+          {s.today.served + 1} / {attendance(s)}
+        </span>
       </div>
       <div className="ticket-body">
         <div className="customer">
           <span className="avatar">
             <Art id={'guest' + o.guest} />
           </span>
-          <b>{guests[o.guest]}</b>
+          <b>{t(guests[o.guest])}</b>
           <Replay words={describeOrder(s)} talk={talk} />
         </div>
         <div className="wish">
           <span>
-            {wish(s).repeat ? '熟客 · ' : ''}
-            {wish(s).text}
+            {wish(s).repeat ? (en ? 'Regular · ' : '熟客 · ') : ''}
+            {t(wish(s).text)}
           </span>
           <b>
-            {eventTip(s) > 0 ? '节日 +2　' : ''}＋{wish(s).bonus} <Art id="coin" />
+            {eventTip(s) > 0 ? (en ? 'Bonus +2  ' : '节日 +2　') : ''}＋{wish(s).bonus} <Art id="coin" />
           </b>
         </div>
         <div className="rows">
@@ -133,7 +172,7 @@ export function Ticket({
             return (
               <div className={'item ' + (have === qty ? 'done' : '')} key={i}>
                 <Art id={item.id} />
-                <b>{item.name}</b>
+                <b>{t(item.name)}</b>
                 <span>×{qty}</span>
                 {have === qty ? <Check className="mark" /> : <Coin>{item.price * qty}</Coin>}
               </div>
@@ -144,18 +183,30 @@ export function Ticket({
           <div className="ticket-foot">
             <button onClick={reset}>
               <RotateCcw size={15} />
-              重选
+              {en ? 'Clear' : '重选'}
             </button>
             <span>
-              已选 {s.tray.length} / {o.items.length}
+              {en ? 'On tray' : '已选'} {s.tray.length} / {o.items.length}
             </span>
           </div>
         ) : (
           <div className="ticket-foot">
-            <span>{s.phase === 'ready' ? '把餐盘拖给客人' : `做餐约 ${serviceTime(s)} 分钟`}</span>
+            <span>
+              {s.phase === 'ready'
+                ? s.room === 'kitchen'
+                  ? en
+                    ? 'Ready for pickup'
+                    : '餐点已做好'
+                  : en
+                    ? 'Tap the guest to get paid'
+                    : '点客人，送餐收钱'
+                : en
+                  ? 'Ready ' + time(s.clock + serviceTime(s))
+                  : time(s.clock + serviceTime(s)) + ' 做好'}
+            </span>
             {s.phase === 'waiting' && s.level > 0 && (
               <button onClick={swap}>
-                换一单 <ChevronRight size={15} />
+                {en ? 'Swap' : '换一单'} <ChevronRight size={15} />
               </button>
             )}
           </div>
@@ -169,32 +220,48 @@ export function Ticket({
   )
 }
 export function Goals({ s, show }: { s: Game; show: () => void }) {
+  const { en, t: label } = useLanguage()
   const rows = tasks(s)
   return (
     <button className="panel goals" onClick={show}>
       <div className="goal-title">
         <Art id="star" />
-        <h2>今日目标</h2>
+        <h2>{en ? 'Daily goals' : '今日目标'}</h2>
         <small>
-          {s.level < levels.length ? '第 ' + (s.level + 1) + ' 关' : '自由经营'}{' '}
+          {s.level < levels.length
+            ? en
+              ? 'Level ' + (s.level + 1)
+              : '第 ' + (s.level + 1) + ' 关'
+            : en
+              ? 'Free play'
+              : '自由经营'}{' '}
           <ChevronRight size={16} />
         </small>
       </div>
       {rows.map((t) => (
         <div className="goal" key={t.name}>
-          <span>{t.name}</span>
+          <span>{t.goal === 0 ? (en ? 'Profit today' : '今日净赚') : label(t.name)}</span>
           <b>
-            {t.value} / {t.goal}
+            {t.goal === 0 ? (
+              <span className={t.value < 0 ? 'negative' : 'positive'}>
+                {t.value >= 0 ? '+' : ''}
+                {t.value}
+              </span>
+            ) : (
+              t.value + ' / ' + t.goal
+            )}
           </b>
-          <div className="meter">
-            <div style={{ width: Math.max(0, Math.min(100, (t.value * 100) / t.goal)) + '%' }} />
-          </div>
+          {t.goal > 0 && (
+            <div className="meter">
+              <div style={{ width: Math.max(0, Math.min(100, (t.value * 100) / t.goal)) + '%' }} />
+            </div>
+          )}
         </div>
       ))}
     </button>
   )
 }
-function Clock({ value }: { value: number }) {
+export function Clock({ value }: { value: number }) {
   return (
     <svg viewBox="0 0 130 130" className="analog" aria-label={time(value)}>
       <circle cx="65" cy="65" r="61" fill="#fffdf5" stroke="#684432" strokeWidth="4" />
@@ -237,59 +304,6 @@ function Clock({ value }: { value: number }) {
     </svg>
   )
 }
-export function Challenge({
-  s,
-  mistakes,
-  answer,
-  talk,
-}: {
-  s: Game
-  mistakes: number
-  answer: (n: number) => void
-  talk: (p: Pair, v: 'zh' | 'en') => void
-}) {
-  const q = quiz(s),
-    clock = q.kind === 'clock',
-    o = order(s)
-  return (
-    <div className="quiz">
-      {clock ? (
-        <Clock value={s.clock} />
-      ) : (
-        <div className="sum">
-          {o.items.map((id, i) => (
-            <span key={i}>
-              {i > 0 && <b>+</b>}
-              <span>
-                <Art id={menu[id].id} />
-                <Coin>{menu[id].price}</Coin>
-              </span>
-            </span>
-          ))}
-        </div>
-      )}
-      <h3>{q.question[0]}</h3>
-      <Replay words={q.question} talk={talk} />
-      <div className="choices">
-        {q.choices.map((n) => (
-          <button
-            key={n}
-            className={mistakes >= 2 && n === q.answer ? 'correct' : ''}
-            onClick={() => answer(n)}
-          >
-            {clock ? time(n) : <Coin>{n}</Coin>}
-          </button>
-        ))}
-      </div>
-      {mistakes > 0 && (
-        <p className="hint" role="status">
-          {mistakes === 1 ? '再想想，没关系！' : '看绿色提示，再试一次。'}
-          {q.hint}
-        </p>
-      )}
-    </div>
-  )
-}
 export function Ledger({
   s,
   closing,
@@ -301,51 +315,39 @@ export function Ledger({
   finish: () => void
   close: () => void
 }) {
+  const { en, cat } = useLanguage()
   const a = accounts(s),
-    t = s.today
+    d = s.today
+  const rows: [string, number][] = [
+    [en ? 'Food and drinks' : '餐点收入', d.sales],
+    [en ? 'Guest cat visits' : '顾客摸猫', d.patIncome],
+    [en ? 'Tips and playtime' : '小费与陪玩', d.tips],
+    [en ? 'Ingredients' : '食材', -d.supplies],
+    [en ? 'Equipment and expansion' : '设备与扩建', -d.equipment - d.building],
+    [en ? 'Adoption' : '领养', -d.adoptions],
+    [en ? 'Vet care' : '看诊与疫苗', -d.vet],
+    [en ? 'Extra change lost' : '多找零损失', -d.shortfall],
+    [en ? 'Cat food' : '猫粮', -d.catFood - a.food],
+    [en ? 'Rent' : '房租', -a.rent],
+    [en ? 'Power' : '电费', -a.power],
+  ]
   return (
     <>
       <div className="ledger">
-        <div>
-          <span>餐点收入</span>
-          <b>+{t.sales}</b>
-        </div>
-        <div>
-          <span>心愿、活动和小费</span>
-          <b>+{t.tips}</b>
-        </div>
-        <div>
+        {rows
+          .filter(([_, value], i) => value !== 0 || i === 0 || i === 8)
+          .map(([label, value]) => (
+            <div key={label}>
+              <span>{label}</span>
+              <b>
+                {value > 0 ? '+' : ''}
+                {value}
+              </b>
+            </div>
+          ))}
+        <div className={a.net < 0 ? 'net negative' : 'net'}>
           <span>
-            采购食材及设备 <small>已付</small>
-          </span>
-          <b>−{t.supplies + t.equipment}</b>
-        </div>
-        <div>
-          <span>
-            房租 <small>大厅 3 ＋ 厨房 1 ＋ 乐园 1{s.garden ? ' ＋ 露台 4' : ''}</small>
-          </span>
-          <b>−{a.rent}</b>
-        </div>
-        <div>
-          <span>
-            电费{' '}
-            <small>
-              基础 2 ＋ 照明 {lighting(s)}
-              {s.garden ? ' ＋ 露台 1' : ''}
-              {s.oven ? ' ＋ 烤箱 1' : ''}
-            </small>
-          </span>
-          <b>−{a.power}</b>
-        </div>
-        <div>
-          <span>
-            猫粮 <small>{a.food} 只猫，每只 1 枚</small>
-          </span>
-          <b>−{a.food}</b>
-        </div>
-        <div className="net">
-          <span>
-            今日{a.net < 0 ? '亏了' : '净赚'}{' '}
+            {en ? (a.net < 0 ? 'Loss' : 'Profit') : a.net < 0 ? '今天亏了' : '今天净赚'}{' '}
             <small>
               {a.income} − {a.cost}
             </small>
@@ -353,39 +355,113 @@ export function Ledger({
           <Coin>{Math.abs(a.net)}</Coin>
         </div>
       </div>
+      <p className="hint">
+        {a.net < 0
+          ? (en
+              ? 'Earn ' + -a.net + ' more to break even today. '
+              : '今天再赚 ' + -a.net + ' 枚就能保本。') +
+            (hasGuest(s)
+              ? en
+                ? 'The next order pays ' + order(s).price + ' before tips.'
+                : '下一单餐费有 ' + order(s).price + ' 枚，小费另算。'
+              : en
+                ? 'Try saving on lights or garden rent tomorrow.'
+                : '明天试试关掉空房的灯，或省下露台租金。')
+          : en
+            ? 'Costs covered! Set aside ' +
+              reserve(s) +
+              ' coins for rent, basic power and cat food tomorrow.'
+            : '今天保本啦！给明天的房租、基础电费和猫粮留 ' + reserve(s) + ' 枚吧。'}
+      </p>
       <p className="usage">
-        灯光累计用了 {s.lightMinutes} 分钟。所有灯合计每亮 3 小时收 1 枚，白天可以关灯省电。
+        {en
+          ? 'Rent starts at 5, plus 1 per expansion and 4 for the garden. Power starts at 2. Count all lights together. Every 3 hours adds 1 coin.'
+          : '基础房租 5 枚，每次扩建加 1，露台加 4。基础电费 2 枚，所有灯合计每亮 3 小时多花 1 枚。'}
       </p>
+      {s.debt > 0 && (
+        <p>
+          {en ? 'Unpaid balance included in bills' : '待付款包含欠款'}　{s.debt}
+        </p>
+      )}
+      {hungry(s) > 0 && (
+        <p className="hint">
+          {en
+            ? 'At closing, feed ' +
+              hungry(s) +
+              ' cats using your stock and buy ' +
+              a.food +
+              ' more bowls.'
+            : '打烊时给 ' + hungry(s) + ' 只猫喂食，先用库存，还要买 ' + a.food + ' 份猫粮。'}
+        </p>
+      )}
+      {s.cats.some((c) => c.health === 'sick' || c.health === 'medicine') && (
+        <p className="negative">
+          {en
+            ? 'A cat needs help. Go to the Cat Room and tap Vet.'
+            : '有猫咪不舒服，去猫咪乐园点“看诊”吧。'}
+        </p>
+      )}
+      {s.litter > 0 && (
+        <p>
+          {en ? 'The litter needs a scoop in the Cat Room.' : '猫砂盆该清理啦，记得去猫咪乐园铲砂。'}
+        </p>
+      )}
       <p>
-        手上 {s.cash} 枚，打烊再付 {a.due} 枚，剩 {a.closing} 枚。
-        {a.closing < 10 ? '猫店长会补到 10 枚，明天再来！' : ''}
+        {en
+          ? 'Cash ' + s.cash + ' − bills ' + a.due + ' = ' + a.closing
+          : '现金 ' + s.cash + ' − 待付 ' + a.due + ' = ' + a.closing}
       </p>
+      {a.closing < 0 && (
+        <p>
+          {en
+            ? 'Earn ' + -a.closing + ' more to cover bills. Any unpaid coins carry over.'
+            : '再赚 ' + -a.closing + ' 枚就够付账了。欠款会带到明天。'}
+        </p>
+      )}
       {closing ? (
         <>
           <div className="hint">
-            {s.phase !== 'waiting' ? '还有没送出的订单，打烊后会取消。' : ''}
+            {s.phase !== 'waiting'
+              ? en
+                ? 'Your unfinished order will be cancelled. '
+                : '打烊会取消未完成的订单。'
+              : ''}
             {passed(s)
               ? s.level < levels.length
-                ? '目标完成！明天「' + pets[s.level + 1][0] + '」会加入，每天多用 1 枚猫粮钱。'
-                : '目标完成，明天继续自由经营！'
-              : '目标还没完成，明天可以再挑战这一关。'}
+                ? en
+                  ? 'Goals met! Unlock ' + cat(s.level + 1) + ' for adoption tomorrow.'
+                  : '目标完成！明天可以领养' + cat(s.level + 1) + '了。'
+                : en
+                  ? 'Goals met!'
+                  : '目标完成！'
+              : en
+                ? 'Keep going or try this level tomorrow.'
+                : '今天还没达标，明天可以再挑战。'}
           </div>
           <div className="choice-row">
             <button className="soft" onClick={close}>
-              继续营业
+              {en ? 'Go back' : '继续营业'}
             </button>
             <button className="primary" onClick={finish}>
-              结账打烊
+              {hungry(s)
+                ? en
+                  ? 'Feed, pay & close'
+                  : '喂猫并结账打烊'
+                : en
+                  ? 'Pay & close'
+                  : '结账打烊'}
             </button>
           </div>
         </>
       ) : (
         !!s.history.length && (
           <details>
-            <summary>最近 {s.history.length} 天的账单</summary>
+            <summary>{en ? 'Past days' : '往日账单'}</summary>
             {s.history.map((h) => (
               <p key={h.day}>
-                第 {h.day} 天　收入 {h.income}　支出 {h.cost}　结余 {h.net}
+                {en
+                  ? 'Day ' + h.day + ' · In ' + h.income + ' · Out ' + h.cost + ' · Net ' + h.net
+                  : '第 ' + h.day + ' 天　收入 ' + h.income + '　支出 ' + h.cost + '　结余 ' + h.net}
               </p>
             ))}
           </details>
@@ -400,55 +476,130 @@ export function CatPanel({
   select,
   play,
   pet,
+  adopt,
+  vet,
+  food,
+  feed,
+  go,
 }: {
   s: Game
   id: number
   select: (id: number) => void
   play: () => void
   pet: () => void
+  adopt: () => void
+  vet: () => void
+  food: () => void
+  feed: () => void
+  go: () => void
 }) {
-  const done = s.today.visited.includes(id)
+  const { en, t, cat } = useLanguage()
+  const c = s.cats[id],
+    fed = s.today.fed.includes(id),
+    played = s.today.visited.includes(id)
+  if (!c)
+    return (
+      <section className="panel slow">
+        <Art id="house" />
+        <h2>{en ? 'Your first cat' : '第一只猫咪'}</h2>
+        <p>
+          {en
+            ? 'Sell treats to earn 10 coins. Then bring a cat home!'
+            : '卖糕点赚到 10 枚金币，就可以领养第一只猫啦！'}
+        </p>
+        <button className="primary" onClick={s.cash < 10 ? go : adopt}>
+          {s.cash < 10 ? (en ? 'Earn coins' : '去赚钱') : en ? 'Adopt a cat' : '领养猫咪'}
+        </button>
+        <button className="soft" onClick={adopt}>
+          {en ? 'Meet the cats' : '看看可领养的猫'}
+        </button>
+      </section>
+    )
+  const unwell = c.health !== 'well'
   return (
     <section className="panel care">
       <div className="ticket-title">
         <PawPrint />
-        <h2>猫咪乐园</h2>
+        <h2>{en ? 'Cat Room' : '猫咪乐园'}</h2>
         <span className="serial">
-          {id + 1}/{s.bond.length}
+          {s.cats.length}/{capacity[s.extension]}
         </span>
       </div>
       <div className="catpick">
         <button
           className="circle"
-          disabled={s.bond.length === 1}
-          onClick={() => select((id + s.bond.length - 1) % s.bond.length)}
-          aria-label="上一只"
+          disabled={s.cats.length === 1}
+          onClick={() => select((id + s.cats.length - 1) % s.cats.length)}
+          aria-label={en ? 'Previous cat' : '上一只'}
         >
           <ChevronLeft />
         </button>
         <button onClick={pet}>
-          <Art id={'pet' + id} />
+          <Art id={'pet' + c.id} />
         </button>
         <button
           className="circle"
-          disabled={s.bond.length === 1}
-          onClick={() => select((id + 1) % s.bond.length)}
-          aria-label="下一只"
+          disabled={s.cats.length === 1}
+          onClick={() => select((id + 1) % s.cats.length)}
+          aria-label={en ? 'Next cat' : '下一只'}
         >
           <ChevronRight />
         </button>
       </div>
       <h2>
-        {pets[id][0]} <small>{pets[id][1]}</small>
+        {cat(c.id)} <small>♥ {s.bond[id]}</small>
       </h2>
-      <p>{pets[id][2]}</p>
-      <div className="bond">
-        <Art id="heart" />
-        亲密度 {s.bond[id]}　<Art id="food" />
-        {s.today.fed.includes(id) ? '吃饱啦' : '每天 1 枚'}
+      <p>
+        {unwell
+          ? c.health === 'rest'
+            ? en
+              ? 'Resting today'
+              : '今天休息'
+            : en
+              ? 'Needs the vet'
+              : '需要看兽医'
+          : fed
+            ? t(pets[c.id][2])
+            : en
+              ? 'Hungry · 1 bowl a day'
+              : '肚子饿啦 · 每天 1 份猫粮'}
+      </p>
+      <div className="pet-actions">
+        <button onClick={food}>
+          {en ? 'Food' : '猫粮'} {s.food}
+        </button>
+        <button onClick={vet}>
+          {en ? 'Vet' : '看诊'}
+          {!c.vaccinated || unwell ? ' !' : ' ✓'}
+        </button>
+        <button onClick={adopt}>{en ? 'Adopt & grow' : '领养扩建'}</button>
       </div>
-      <button className="primary" disabled={done} onClick={play}>
-        {done ? '今天陪玩过啦' : `陪玩 30 分钟  ＋${playTip(s, id)}`}
+      <button
+        className="primary"
+        disabled={fed && (played || c.health === 'rest')}
+        onClick={!fed ? feed : play}
+      >
+        {!fed
+          ? s.food
+            ? en
+              ? 'Feed'
+              : '喂食'
+            : en
+              ? 'Buy food'
+              : '购买猫粮'
+          : played
+            ? en
+              ? 'Played today'
+              : '今天玩过啦'
+            : unwell
+              ? en
+                ? 'Vet clinic'
+                : '兽医诊室'
+              : s.litter >= 3
+                ? en
+                  ? 'Clean litter'
+                  : '清理猫砂'
+                : (en ? 'Play 30 min +' : '陪玩 30 分钟 ＋') + playTip(s, id)}
       </button>
     </section>
   )

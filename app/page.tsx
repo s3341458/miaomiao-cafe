@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import {
   accounts,
+  guests,
   event,
   feed,
   yieldSize,
@@ -28,7 +29,14 @@ import {
   closeDay,
   CLOSE,
   cook,
-  deliver,
+  serve,
+  settle,
+  hasGuest,
+  patVisit,
+  working,
+  scoop,
+  available,
+  adoptionFee,
   describeOrder,
   key,
   levels,
@@ -36,7 +44,6 @@ import {
   order,
   passed,
   pets,
-  quiz,
   restore,
   roomIds,
   rooms,
@@ -47,11 +54,21 @@ import {
   type Pair,
   type Room,
 } from '../game/cafe'
-import { defaults, effect, music, silence, speak, type Preferences, type Voice } from '../game/sound'
+import {
+  defaults,
+  effect,
+  music,
+  silence,
+  speak,
+  type Preferences,
+  readPreferences,
+} from '../game/sound'
 import { discover, flip, secrets } from '../game/discovery'
-import { PlayDate, Stickers } from './explore'
+import { LanguageButton, LanguageContext, useLanguage } from './language'
+import { Adoption, Budget, Cashier, FoodShop, Vet } from './management'
+import { CatVisit, PlayDate, Stickers } from './explore'
 import { Art, Coin, Scene } from './playroom'
-import { CatPanel, Challenge, Goals, Ledger, Modal, Replay, Ticket } from './panels'
+import { CatPanel, Clock, Goals, Ledger, Modal, Ticket } from './panels'
 
 const titles = {
   secret: '发现隐藏贴纸！',
@@ -61,10 +78,14 @@ const titles = {
   book: '经营账本',
   close: '今天收工啦？',
   settings: '游戏设置',
-  quiz: '小店长算一算',
+  pat: '客人摸猫',
+  food: '猫粮铺',
+  vet: '兽医诊室',
+  till: '收银台',
+  adopt: '领养与扩建',
   goal: '今日任务',
   garden: '租下花园露台',
-  welcome: '新伙伴来啦！',
+  welcome: '解锁新猫咪！',
   cats: '猫咪图鉴',
   help: '小店长手册',
   reset: '重新开始？',
@@ -72,12 +93,6 @@ const titles = {
 }
 type Panel = keyof typeof titles
 const roomIcons = ['coffee', 'cake', 'cat', 'garden']
-const opts: [Voice, string][] = [
-  ['zh', '中文'],
-  ['en', 'English'],
-  ['both', '中英双语'],
-  ['off', '关闭'],
-]
 function Flower() {
   return (
     <svg
@@ -103,15 +118,50 @@ function Flower() {
   )
 }
 export default function Home() {
-  const [s, set] = useState(start)
   const [prefs, pref] = useState<Preferences>(defaults)
   const [loaded, load] = useState(false)
+  useEffect(() => {
+    try {
+      pref(readPreferences(localStorage.getItem(key + '-prefs')))
+    } catch {}
+    load(true)
+  }, [])
+  useEffect(() => {
+    document.documentElement.lang = prefs.language === 'en' ? 'en' : 'zh-CN'
+    document.title = prefs.language === 'en' ? 'Kitty Café' : '猫猫咖啡馆'
+  }, [prefs.language])
+  return (
+    <LanguageContext.Provider
+      value={{
+        language: prefs.language,
+        switchLanguage: () => {
+          silence()
+          pref((p) => ({ ...p, language: p.language === 'en' ? 'zh' : 'en' }))
+        },
+      }}
+    >
+      <Cafe prefs={prefs} pref={pref} loaded={loaded} />
+    </LanguageContext.Provider>
+  )
+}
+function Cafe({
+  prefs,
+  pref,
+  loaded,
+}: {
+  prefs: Preferences
+  pref: (p: Preferences) => void
+  loaded: boolean
+}) {
+  const { en, t, cat } = useLanguage()
+
+  const [s, set] = useState(start)
   const [unsaved, storageError] = useState(false)
   const [panel, open] = useState<Panel | null>(null)
   const [toast, say] = useState('')
   const [notice, notify] = useState('')
   const [prize, found] = useState(0)
-  const [mistakes, miss] = useState(0)
+
   const [active, select] = useState(0)
   const [love, celebrate] = useState(0)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -121,15 +171,17 @@ export default function Home() {
     level = levels[s.level],
     mins = serviceTime(s)
   const done = passed(s)
+  const current = s.cats[active]
+  const needsVet = s.cats.findIndex((c) => c.health === 'sick' || c.health === 'medicine')
+  const needsFood = s.cats.findIndex((_, i) => !d.fed.includes(i))
+  const needsAttention = needsVet >= 0 || needsFood >= 0 || s.litter >= 3
+  const shown = s.payment ? 'till' : panel
   useEffect(() => {
     try {
       set(restore(localStorage.getItem(key)))
-      const p = JSON.parse(localStorage.getItem(key + '-prefs') || 'null')
-      if (p && opts.some(([v]) => v === p.voice)) pref({ ...defaults, ...p })
     } catch {
       storageError(true)
     }
-    load(true)
     window.speechSynthesis?.getVoices()
     return () => {
       clearTimeout(timer.current)
@@ -154,6 +206,10 @@ export default function Home() {
     document.addEventListener('visibilitychange', visibility)
     return () => document.removeEventListener('visibilitychange', visibility)
   }, [prefs.music])
+  useEffect(() => {
+    say('')
+    notify('')
+  }, [en])
   function flash(msg: string) {
     clearTimeout(timer.current)
     say(msg)
@@ -162,9 +218,14 @@ export default function Home() {
   function sound(f: Parameters<typeof effect>[0]) {
     effect(f, prefs.fx)
   }
-  function talk(words: Pair, v: Voice = prefs.voice) {
+  function talk(words: Pair, manual = false) {
+    if (!manual && !prefs.narration) return
     notify('')
-    speak(words, v, () => notify('这台设备暂时不能朗读，请检查系统的中英文语音。'))
+    speak(words, prefs.language, () =>
+      notify(
+        en ? 'Check that your device has an English voice installed.' : '请检查设备是否已安装中文语音。',
+      ),
+    )
   }
   function toggle() {
     pref({ ...prefs, music: !prefs.music })
@@ -189,8 +250,13 @@ export default function Home() {
       open('garden')
       return
     }
+    if (r === 'lounge' && s.room !== r) {
+      if (needsVet >= 0) select(needsVet)
+      else if (needsFood >= 0) select(needsFood)
+    }
     set({ ...s, room: r })
-    if (r === 'kitchen' && s.phase === 'waiting') flash('先在大厅接一张订单吧！')
+    if (r === 'kitchen' && s.phase === 'waiting')
+      flash(en ? 'Take an order first!' : '先在大厅接一张订单吧！')
   }
   function add(i: number) {
     if (s.phase !== 'cooking') {
@@ -198,49 +264,66 @@ export default function Home() {
       return
     }
     if (s.tray.filter((n) => n === i).length >= o.items.filter((n) => n === i).length) {
-      flash('看看订单，再选一次吧！')
+      flash(en ? 'Check the order and try again!' : '看看订单，再选一次吧！')
       sound('oops')
       return
     }
     set({ ...s, tray: [...s.tray, i] })
+    if (s.tray.length + 1 === o.items.length)
+      flash(en ? 'Tap the tray to serve!' : '配齐啦！点餐盘去送餐。')
     sound('tap')
-    if (prefs.voice !== 'off' && !window.speechSynthesis?.speaking) talk([menu[i].name, menu[i].en])
+    if (prefs.narration && !window.speechSynthesis?.speaking) talk([menu[i].name, menu[i].en])
   }
+  const guestName = t(guests[o.guest])
   const action =
     s.phase === 'ready'
       ? s.room === 'garden'
-        ? '露台送餐 ＋2'
+        ? en
+          ? 'Serve ' + guestName + ' +2'
+          : '送给' + guestName + ' ＋2'
         : s.room === 'cafe'
-          ? '送餐收钱'
-          : '回大厅送餐'
-      : !canFit(s, mins)
-        ? '打烊结账'
+          ? en
+            ? 'Serve ' + guestName
+            : '送给' + guestName
+          : en
+            ? 'Back to café'
+            : '回大厅送餐'
+      : !hasGuest(s) || !canFit(s, mins)
+        ? en
+          ? 'View ledger'
+          : '查看账本'
         : s.phase === 'waiting'
-          ? '接待客人'
+          ? en
+            ? 'Take order'
+            : '接待客人'
           : s.room !== 'kitchen'
-            ? '去厨房配餐'
+            ? en
+              ? 'Go to kitchen'
+              : '去厨房配餐'
             : s.stock < o.items.length
-              ? '补充食材'
+              ? en
+                ? 'Buy supplies'
+                : '补充食材'
               : s.tray.length === o.items.length
-                ? '开始制作'
-                : '选好餐点'
+                ? en
+                  ? 'Take to guest'
+                  : '端给客人'
+                : en
+                  ? 'Pick ' + (o.items.length - s.tray.length) + ' more'
+                  : '还差 ' + (o.items.length - s.tray.length) + ' 份'
   function main() {
     if (s.phase === 'ready') {
       if (s.room !== 'cafe' && s.room !== 'garden') {
         go('cafe')
         return
       }
-      const next = deliver(s)
-      set(next)
-      sound('cash')
-      flash(
-        '收款 ＋' +
-          o.price +
-          (next.cash - s.cash > o.price ? '　小费 ＋' + (next.cash - s.cash - o.price) : '') +
-          '　爱心 ＋1',
-      )
-      talk(['谢谢，真好吃！', 'Thank you! That was delicious!'])
-      if (!passed(s) && passed(next)) sound('win')
+      silence()
+      say('')
+      set(serve(s))
+      return
+    }
+    if (!hasGuest(s)) {
+      open('close')
       return
     }
     if (!canFit(s, mins)) {
@@ -251,7 +334,7 @@ export default function Home() {
       set({ ...s, room: 'kitchen', phase: 'cooking', tray: [] })
       talk(describeOrder(s))
       sound('tap')
-      flash('按订单点选餐点，或拖到餐盘上')
+      flash(en ? 'Tap treats or drag them onto the tray.' : '按订单点选餐点，或拖到餐盘上')
       return
     }
     if (s.room !== 'kitchen') {
@@ -263,47 +346,98 @@ export default function Home() {
       return
     }
     if (s.tray.length !== o.items.length) {
-      flash('还差 ' + (o.items.length - s.tray.length) + ' 份，点一下餐点吧！')
-      return
-    }
-    miss(0)
-    open('quiz')
-    talk(quiz(s).question)
-  }
-  function answer(n: number) {
-    if (n !== quiz(s).answer) {
-      miss(mistakes + 1)
-      sound('oops')
-      talk(['别着急，再试试！', 'Take your time. Try again!'])
+      flash(
+        en
+          ? 'Pick ' + (o.items.length - s.tray.length) + ' more.'
+          : '还差 ' + (o.items.length - s.tray.length) + ' 份，点一下餐点吧！',
+      )
       return
     }
     const next = cook(s)
     if (next === s) {
       hide()
-      flash('时间或食材不足')
+      flash(en ? 'Check your time and supplies.' : '时间或食材不足')
       return
     }
     hide()
     set(next)
     sound('cash')
-    flash('答对啦！把餐盘送给客人吧')
-    talk(['答对啦！可以送餐了。', 'Well done! Time to serve.'])
+    say('')
+    talk(['点一下' + guests[o.guest] + '，把餐送给客人。', 'Tap ' + guestName + ' to serve the order.'])
+  }
+  function settleBill() {
+    const next = settle(s)
+    set(next)
+    if (next.payment) return
+    const lost = next.today.shortfall - d.shortfall
+    const tips = next.today.tips - d.tips
+    flash(
+      lost
+        ? en
+          ? 'Guest left with ' + lost + ' extra coins'
+          : '客人带走了多找的 ' + lost + ' 枚'
+        : (en ? 'Paid +' : '收款 ＋') + o.price + (tips ? (en ? '  Tips +' : '　小费 ＋') + tips : ''),
+    )
+  }
+  function apply(next: typeof s, msg: string) {
+    if (s === next) return
+    set(next)
+    if (msg) {
+      hide()
+      flash(msg)
+      sound('tap')
+    }
+  }
+  function paidPat() {
+    const next = patVisit(s, active)
+    if (next === s) return
+    hide()
+    set(next)
+    celebrate(love + 1)
+    sound('pet')
+    flash(en ? 'Visit +4 · Time for a break!' : '摸猫 ＋4 · 让猫咪休息一下吧！')
+  }
+  function clean() {
+    if (!s.litter) {
+      flash(en ? 'All clean!' : '猫砂盆很干净！')
+      return
+    }
+    apply(scoop(s), en ? 'Clean litter! Heart +1' : '猫砂清理好啦！爱心 ＋1')
   }
   function pet(id: number) {
+    if (s.cats[id].health !== 'well') {
+      select(id)
+      flash(en ? 'Give this cat a quiet place to rest.' : '给这只猫咪一个安静的地方休息吧。')
+      return
+    }
     const next = care(s, id, false)
     if (next !== s) set(next)
     sound('pet')
     celebrate(love + 1)
     if (id !== active) select(id)
-    flash(pets[id][0] + (next === s ? '在咕噜咕噜～' : '喜欢你！亲密度 ＋1'))
+    flash(
+      cat(s.cats[id].id) +
+        (en
+          ? next === s
+            ? ' is purring!'
+            : ' likes you! Bond +1'
+          : next === s
+            ? '在咕噜咕噜～'
+            : '喜欢你！亲密度 ＋1'),
+    )
   }
   function feedPet() {
+    if (!current) return
+    if (!s.food) {
+      open('food')
+      return
+    }
     const next = feed(s, active)
     if (next === s) return
     set(next)
     celebrate(love + 1)
     sound('pet')
-    flash(pets[active][0] + '吃饱啦！亲密度 ＋1')
+    flash(cat(current.id) + (en ? ' is full! Bond +1' : '吃饱啦！亲密度 ＋1'))
     talk(['谢谢小店长！', 'Thank you for my dinner!'])
   }
   function secret(index: number) {
@@ -321,11 +455,28 @@ export default function Home() {
     const next = flip(s, s.room)
     set(next)
     sound('tap')
-    flash(next.lights[s.room] ? '灯亮啦！' : '关灯省电，阳光也很棒')
+    flash(
+      next.lights[s.room]
+        ? en
+          ? 'Lights on!'
+          : '灯亮啦！'
+        : en
+          ? 'Lights off. Enjoy the sunshine!'
+          : '关灯省电，阳光也很棒',
+    )
   }
   function visit() {
+    if (current.health !== 'well') {
+      open('vet')
+      return
+    }
     if (!canFit(s, 30 + (s.phase === 'cooking' ? mins : 0))) {
-      flash('时间不够啦，先完成订单或打烊吧')
+      flash(en ? 'Finish the order or close up first.' : '时间不够啦，先完成订单或打烊吧')
+      return
+    }
+    if (!working(s, active)) {
+      if (!d.fed.includes(active)) feedPet()
+      else clean()
       return
     }
     open('play')
@@ -337,8 +488,8 @@ export default function Home() {
     set(next)
     sound('pet')
     celebrate(love + 1)
-    flash('陪玩半小时，小费 ＋' + (next.cash - s.cash))
-    talk([pets[active][0] + '玩得好开心！', pets[active][1] + ' had a great time!'])
+    flash((en ? 'Playtime! Tips +' : '陪玩半小时，小费 ＋') + (next.cash - s.cash))
+    talk([pets[current.id][0] + '玩得好开心！', pets[current.id][1] + ' had a great time!'])
   }
   function purchase(kind: Parameters<typeof buy>[1]) {
     const next = buy(s, kind)
@@ -348,67 +499,77 @@ export default function Home() {
     sound('cash')
     flash(
       kind === 'oven'
-        ? '新烤箱装好啦！'
+        ? en
+          ? 'Your new oven is ready!'
+          : '新烤箱装好啦！'
         : kind === 'garden'
-          ? '露台营业啦！送餐多赚 2 枚'
-          : '食材 ＋' + (next.stock - s.stock),
+          ? en
+            ? 'Garden open! Earn 2 extra per order.'
+            : '露台营业啦！送餐多赚 2 枚'
+          : (en ? 'Supplies +' : '食材 ＋') + (next.stock - s.stock),
     )
   }
   function finish() {
     const next = closeDay(s)
     set(next)
-    select(next.bond.length - 1)
+    select(Math.max(0, next.bond.length - 1))
     celebrate(0)
     hide()
     if (next.level > s.level) {
       open('welcome')
       sound('win')
-      talk([
-        '欢迎' + pets[next.level][0] + '加入咖啡馆！',
-        'Welcome to our café, ' + pets[next.level][1] + '!',
-      ])
+      talk([pets[next.level][0] + '可以领养啦！', pets[next.level][1] + ' is ready for adoption!'])
     } else {
-      flash('早上好！今天是' + event(next).title)
+      flash((en ? 'Good morning! ' : '早上好！今天是') + t(event(next).title))
       open('goal')
     }
   }
-  const gardenWords: Pair = [
-    '花园每天多花五枚。每单多赚两枚，送几单能赚回来？',
-    'The garden costs five coins a day. Each order earns two extra coins. How many orders will cover the cost?',
-  ]
   return (
-    <main onPointerDownCapture={unlock} onKeyDownCapture={unlock}>
+    <main lang={en ? 'en' : 'zh-CN'} onPointerDownCapture={unlock} onKeyDownCapture={unlock}>
       <div className="game">
         <header>
           <div className="brand">
             <Art id="logo" />
-            <h1>猫猫咖啡馆</h1>
+            <h1>{en ? 'Kitty Café' : '猫猫咖啡馆'}</h1>
           </div>
           <button className="day pill" onClick={() => open('goal')}>
             <Art id="sun" />
-            <b>第 {s.day} 天</b>
+            <b>{en ? 'Day ' + s.day : '第 ' + s.day + ' 天'}</b>
             <i />
             <Clock3 strokeWidth={2.7} />
             <strong>{time(s.clock)}</strong>
           </button>
           <div className="tools">
-            <button className="pill wallet" onClick={() => open('book')} aria-label={'金币 ' + s.cash}>
+            <LanguageButton />
+            <button
+              className="pill wallet"
+              onClick={() => open('book')}
+              aria-label={(en ? 'Coins ' : '金币 ') + s.cash}
+            >
               <Art id="coin" />
               {s.cash}
             </button>
-            <button className="pill hearts" onClick={() => open('cats')} aria-label={'爱心 ' + s.hearts}>
+            <button
+              className="pill hearts"
+              onClick={() => open('cats')}
+              aria-label={(en ? 'Hearts ' : '爱心 ') + s.hearts}
+            >
               <Art id="heart" />
               {s.hearts}
             </button>
             <button
               className={'circle music ' + (prefs.music ? 'on' : '')}
-              aria-label={prefs.music ? '关闭音乐' : '开启音乐'}
+              aria-label={prefs.music ? (en ? 'Music off' : '关闭音乐') : en ? 'Music on' : '开启音乐'}
               aria-pressed={prefs.music}
               onClick={toggle}
             >
               {prefs.music ? <Music2 /> : <VolumeX />}
             </button>
-            <button className="circle" onClick={() => open('settings')} aria-label="游戏设置">
+            <button
+              className="circle"
+              onClick={() => open('settings')}
+              aria-label={en ? 'Settings' : '游戏设置'}
+            >
               <Settings />
             </button>
           </div>
@@ -431,10 +592,24 @@ export default function Home() {
             secret={secret}
             tip={flash}
             feed={feedPet}
+            clean={clean}
+            adopt={() => open('adopt')}
+            paidPat={() => open('pat')}
           />
           <aside>
             {s.room === 'lounge' ? (
-              <CatPanel s={s} id={active} select={select} play={visit} pet={() => pet(active)} />
+              <CatPanel
+                s={s}
+                id={active}
+                select={select}
+                play={visit}
+                pet={() => pet(active)}
+                adopt={() => open('adopt')}
+                vet={() => open('vet')}
+                food={() => open('food')}
+                feed={feedPet}
+                go={() => go('cafe')}
+              />
             ) : (
               <Ticket
                 s={s}
@@ -451,7 +626,7 @@ export default function Home() {
             <Goals s={s} show={() => open('goal')} />
           </aside>
         </div>
-        <nav aria-label="房间和经营">
+        <nav aria-label={en ? 'Rooms and shop' : '房间和经营'}>
           {roomIds.map((r, i) => (
             <button
               key={r}
@@ -460,29 +635,43 @@ export default function Home() {
               className={'nav-' + r}
             >
               {i === 3 ? <Flower /> : <Art id={roomIcons[i]} />}
-              <span>{rooms[r]}</span>
+              <span>{t(rooms[r])}</span>
+              {r === 'lounge' && needsAttention && (
+                <i className="attention" aria-hidden="true">
+                  !
+                </i>
+              )}
               {r === 'garden' && !s.garden && <LockKeyhole className="lock" size={16} />}
             </button>
           ))}
           <button className="nav-shop" onClick={() => open('shop')}>
             <Art id="shop" />
-            <span>进货商店</span>
+            <span>{en ? 'Shop' : '进货商店'}</span>
           </button>
           <button className="nav-book" onClick={() => open('book')}>
             <Art id="book" />
-            <span>经营账本</span>
+            <span>{en ? 'Ledger' : '经营账本'}</span>
           </button>
         </nav>
-        {unsaved && <div className="warning">无法保存到浏览器，请保留这个页面。</div>}
+        {unsaved && (
+          <div className="warning">
+            {en ? 'Cannot save here. Keep this page open.' : '无法保存到浏览器，请保留这个页面。'}
+          </div>
+        )}
         {notice && !panel && (
           <button className="warning" onClick={() => notify('')}>
             {notice} <X size={15} />
           </button>
         )}
       </div>
-      {panel && (
-        <Modal title={titles[panel]} close={hide}>
-          {panel === 'play' && <PlayDate id={active} finish={finishPlay} hit={() => sound('pet')} />}
+      {shown && (
+        <Modal title={t(titles[shown])} close={hide} locked={!!s.payment}>
+          {s.payment && <Cashier s={s} update={(payment) => set({ ...s, payment })} send={settleBill} />}
+          {panel === 'adopt' && <Adoption s={s} apply={apply} select={select} />}
+          {panel === 'food' && <FoodShop s={s} apply={apply} />}
+          {panel === 'vet' && current && <Vet s={s} slot={active} apply={apply} talk={talk} />}
+          {panel === 'pat' && current && <CatVisit s={s} slot={active} finish={paidPat} />}
+          {panel === 'play' && <PlayDate id={current.id} finish={finishPlay} hit={() => sound('pet')} />}
           {panel === 'album' && (
             <Stickers
               s={s}
@@ -496,16 +685,23 @@ export default function Home() {
           {panel === 'secret' && (
             <div className="welcome">
               <Art id={secrets[prize].prize} />
-              <h2>{secrets[prize].name}</h2>
+              <h2>{t(secrets[prize].name)}</h2>
               <p>
-                {secrets[prize].line} 已经给{pets[active][0]}戴上了。
+                {t(secrets[prize].line)}{' '}
+                {current
+                  ? en
+                    ? cat(current.id) + ' is wearing it!'
+                    : '已经给' + cat(current.id) + '戴上了。'
+                  : en
+                    ? 'Saved in your sticker book!'
+                    : '已放进贴纸册！'}
               </p>
               <button className="primary" onClick={() => open('album')}>
-                看看贴纸册 <ArrowRight />
+                {en ? 'See stickers' : '看看贴纸册'} <ArrowRight />
               </button>
             </div>
           )}
-          {panel === 'quiz' && <Challenge s={s} mistakes={mistakes} answer={answer} talk={talk} />}
+
           {(panel === 'book' || panel === 'close') && (
             <Ledger s={s} closing={panel === 'close'} finish={finish} close={hide} />
           )}
@@ -513,53 +709,57 @@ export default function Home() {
             <>
               <div className="setting">
                 <Music4 />
-                背景音乐{' '}
+                {en ? 'Music' : '背景音乐'}{' '}
                 <button className="soft" onClick={toggle}>
-                  {prefs.music ? '开' : '关'}
+                  {prefs.music ? (en ? 'On' : '开') : en ? 'Off' : '关'}
                 </button>
               </div>
               <div className="setting">
                 <Volume2 />
-                游戏音效{' '}
+                {en ? 'Sound effects' : '游戏音效'}{' '}
                 <button className="soft" onClick={() => pref({ ...prefs, fx: !prefs.fx })}>
-                  {prefs.fx ? '开' : '关'}
+                  {prefs.fx ? (en ? 'On' : '开') : en ? 'Off' : '关'}
                 </button>
               </div>
-              <h3>自动朗读</h3>
-              <div className="voice-options">
-                {opts.map(([v, name]) => (
-                  <button
-                    className={'soft ' + (prefs.voice === v ? 'chosen' : '')}
-                    key={v}
-                    onClick={() => {
-                      pref({ ...prefs, voice: v })
-                      talk(['欢迎来到猫猫咖啡馆！', 'Welcome to the cat café!'], v)
-                    }}
-                  >
-                    {name}
-                  </button>
-                ))}
+              <div className="setting">
+                <Volume2 />
+                {en ? 'Read aloud' : '自动朗读'}
+                <button
+                  className="soft narration"
+                  aria-pressed={prefs.narration}
+                  onClick={() => {
+                    silence()
+                    pref({ ...prefs, narration: !prefs.narration })
+                    if (!prefs.narration) talk(['欢迎来到猫猫咖啡馆！', 'Welcome to Kitty Café!'], true)
+                  }}
+                >
+                  {prefs.narration ? (en ? 'On' : '开') : en ? 'Off' : '关'}
+                </button>
               </div>
-              <p>订单上随时可以点「中」或「EN」再听一遍。</p>
+              <p>{en ? 'Tap the speaker to hear an order again.' : '点小喇叭，可以再听一遍订单。'}</p>
               <button className="primary" onClick={() => open('help')}>
                 <CircleHelp />
-                怎么玩
+                {en ? 'How to play' : '怎么玩'}
               </button>
               <button className="soft more" onClick={() => open('album')}>
                 <Sparkles size={17} />
-                探索贴纸册　{s.secrets.length} / 4
+                {en ? 'Sticker Book' : '探索贴纸册'}　{s.secrets.length} / 4
               </button>
               <button className="reset" onClick={() => open('reset')}>
-                清除进度，重新开始
+                {en ? 'Erase progress and start over' : '清除进度，重新开始'}
               </button>
             </>
           )}
           {panel === 'reset' && (
             <>
-              <p>将清除这台设备上的猫咪、金币和所有关卡进度。确定要从第一天开始吗？</p>
+              <p>
+                {en
+                  ? 'This will erase your cats, coins and levels on this device. Start again from day one?'
+                  : '将清除这台设备上的猫咪、金币和所有关卡进度。确定要从第一天开始吗？'}
+              </p>
               <div className="choice-row">
                 <button className="primary" onClick={hide}>
-                  继续玩
+                  {en ? 'Keep playing' : '继续玩'}
                 </button>
                 <button
                   className="soft"
@@ -571,39 +771,83 @@ export default function Home() {
                     hide()
                   }}
                 >
-                  确认清除
+                  {en ? 'Erase progress' : '确认清除'}
                 </button>
               </div>
             </>
           )}
           {panel === 'help' && (
             <>
-              <p>每天 09:00 开门，17:00 打烊。看题和换房间不花时间。</p>
-              <p>① 点客人接单。在厨房点餐点或把它们拖到盘里，答对问题就能出餐。</p>
-              <p>② 把餐盘拖给客人，或点「送餐收钱」。租了露台还能去那里送餐。</p>
-              <p>
-                ③ 拖毛线球逗猫，点猫碗喂食，每只猫每天能在乐园陪玩一次。忘了喂也有店员帮忙。亲密度到
-                3，小费多 1 枚。
-              </p>
-              <p>④ 进货前看看账本。打烊会扣房租、电费和猫粮，剩下的食材留到明天。</p>
-              <p>
-                ⑤ 点日期看今天的活动。实现客人的小心愿能多赚 1 枚，熟客多给 2 枚。灯开着也花钱，每亮满 3
-                小时多 1 枚电费。
-              </p>
-              <p>⑥ 每个房间藏着一张贴纸。点上面的爱心，翻开贴纸册看看线索。</p>
-              <p>完成今日目标再打烊，就有新猫入住。进度自动保存在这台设备的浏览器中。</p>
+              {en ? (
+                <>
+                  <p>
+                    1. Open from 09:00 to 17:00. Take an order, pick the treats, then tap the tray. Tap
+                    your guest to serve.
+                  </p>
+                  <p>
+                    2. Look at the bill and the coins the guest gives you. Tap coins to put change on the
+                    tray, then hand it over.
+                  </p>
+                  <p>
+                    3. Start with no cats. Sell treats to save 10 coins, then adopt your first cat in the
+                    Cat Room. Winning a level unlocks a new cat for adoption.
+                  </p>
+                  <p>
+                    4. Buy food and feed each cat once a day. A fed, healthy cat brings two more guests.
+                    They pay 4 coins for a petting visit. Scoop the litter and let tired cats rest.
+                  </p>
+                  <p>
+                    5. Visit the vet for vaccinations. If a cat feels sick, visit the vet and follow
+                    their instructions. These are pretend visits in the game.
+                  </p>
+                  <p>
+                    6. Check the ledger before you expand. Cover your bills, meet your goals and close
+                    up. The heart menu has sticker clues. Progress saves in this browser.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p>① 营业时间 09:00–17:00。点客人接单，选齐餐点后点餐盘，再点客人送餐。</p>
+                  <p>② 看账单和客人递来的钱。点硬币放进找零盘，再把零钱交给客人。</p>
+                  <p>
+                    ③ 开始没有猫咪。先卖糕点赚 10
+                    枚，去猫咪乐园领养第一只猫。过关会解锁更多可领养的猫咪。
+                  </p>
+                  <p>
+                    ④ 每天买猫粮，每只猫吃一份。吃饱又健康的猫多吸引两位客人，客人摸猫付 4
+                    枚。记得铲猫砂，猫累了就让它休息。
+                  </p>
+                  <p>
+                    ⑤ 健康时去兽医诊室接种疫苗。生病先找兽医，再按医嘱喂药。这里是模拟照顾猫咪的游戏。
+                  </p>
+                  <p>
+                    ⑥
+                    扩建前先看账本。完成目标，收入够付账单再打烊。点爱心看贴纸线索，进度保存在本机浏览器。
+                  </p>
+                </>
+              )}
               <button className="primary" onClick={hide}>
-                知道啦
+                {en ? 'Got it' : '知道啦'}
               </button>
             </>
           )}
           {panel === 'shop' && (
             <>
+              <button className="product" onClick={() => open('food')}>
+                <Art id="food" />
+                {en ? 'Buy cat food' : '购买猫粮'} · {s.food}
+                <ArrowRight />
+              </button>
               <div className="balance">
                 <ShoppingBasket />
-                食材 {s.stock} 份<Coin>{s.cash}</Coin>
+                {en ? 'Supplies · ' + s.stock : '食材 ' + s.stock + ' 份'}
+                <Coin>{s.cash}</Coin>
               </div>
-              <p>每样餐点用 1 份食材。打烊还要留 {accounts(s).due} 枚。</p>
+              <p>
+                {en
+                  ? 'Use 1 supply per item. Save ' + accounts(s).due + ' coins for bills.'
+                  : '每样餐点用 1 份食材。打烊还要留 ' + accounts(s).due + ' 枚。'}
+              </p>
               {(
                 [
                   ['small', 'bread', '小份食材', '3 份，每份 1 枚', 3],
@@ -614,42 +858,75 @@ export default function Home() {
                 <button
                   key={kind}
                   className="product"
-                  disabled={(kind === 'oven' && s.oven) || s.cash < price || s.clock >= CLOSE}
+                  disabled={
+                    (kind === 'oven' && s.oven) ||
+                    (s.cash < price && !(kind === 'small' && s.stock < o.items.length)) ||
+                    s.clock >= CLOSE
+                  }
                   onClick={() => purchase(kind)}
                 >
                   <Art id={icon} />
                   <span>
-                    {name}
-                    <small>{detail}</small>
+                    {t(name)}
+                    <small>
+                      {kind === 'small' && s.cash < price && s.stock < o.items.length
+                        ? en
+                          ? 'Pay the rest at closing'
+                          : '余款记账，打烊时付'
+                        : t(detail)}
+                    </small>
+                    {buy(s, kind) !== s && (
+                      <small>
+                        {en ? 'After bills ' : '付账后剩 '}
+                        {accounts(buy(s, kind)).closing}
+                      </small>
+                    )}
                   </span>
-                  {kind === 'oven' && s.oven ? '已买' : <Coin>{price}</Coin>}
+                  {kind === 'oven' && s.oven ? en ? 'Owned' : '已买' : <Coin>{price}</Coin>}
                 </button>
               ))}
-              <p>食材不够又没钱？去乐园陪玩赚小费，或打烊领取周转金。</p>
+              <p>
+                {en
+                  ? 'Out of stock and coins? Take a small pack and pay the balance at closing.'
+                  : '食材不够又没钱？小份食材可以先记账，打烊结算。'}
+              </p>
             </>
           )}
           {panel === 'garden' && (
             <>
               <Art id="garden" className="preview" />
-              <h3>今天多付 5 枚，每单多赚 2 枚</h3>
+              <h3>{en ? 'Pay 5 today, earn 2 extra per order' : '今天多付 5 枚，每单多赚 2 枚'}</h3>
               <p>
-                房租 4 枚，电费 1 枚，打烊时付。餐做好后到露台送餐。每天还能种一次草莓，收获{' '}
-                {yieldSize(s)} 份食材！明天可重新决定是否租用。
+                {en
+                  ? 'Pay 4 for rent and 1 for power at closing. Bring meals here to earn tips. Plant berries once today for ' +
+                    yieldSize(s) +
+                    ' supplies. Choose again tomorrow.'
+                  : '房租 4 枚，电费 1 枚，打烊时付。餐做好后到露台送餐。每天还能种一次草莓，收获 ' +
+                    yieldSize(s) +
+                    ' 份食材！明天可重新决定是否租用。'}
               </p>
-              <Replay words={gardenWords} talk={talk} />
+              <Budget s={s} next={buy(s, 'garden')} />
               <button
                 className="primary space"
                 disabled={s.clock >= CLOSE}
                 onClick={() => purchase('garden')}
               >
-                租用一天 <ArrowRight />
+                {en ? 'Rent for today' : '租用一天'} <ArrowRight />
               </button>
             </>
           )}
           {panel === 'berry' && (
             <>
               <Art id="garden" className="preview" />
-              <p>种下草莓后等 1 小时，收获 {yieldSize(s)} 份食材。等待时可以接单或去乐园陪玩。</p>
+              <p>
+                {en
+                  ? 'Berries grow in 1 hour and give you ' +
+                    yieldSize(s) +
+                    ' supplies. Serve guests or play with cats while you wait.'
+                  : '种下草莓后等 1 小时，收获 ' +
+                    yieldSize(s) +
+                    ' 份食材。等待时可以接单或去乐园陪玩。'}
+              </p>
               <button
                 className="primary"
                 disabled={
@@ -661,53 +938,108 @@ export default function Home() {
                   sound('cash')
                   flash(
                     d.planted === null
-                      ? '种好啦！一小时后回来吧'
-                      : '收获了 ' + yieldSize(s) + ' 份食材！',
+                      ? en
+                        ? 'Come back in an hour!'
+                        : '种好啦！一小时后回来吧'
+                      : en
+                        ? 'Supplies +' + yieldSize(s)
+                        : '收获了 ' + yieldSize(s) + ' 份食材！',
                   )
                 }}
               >
                 {d.harvest
-                  ? '今天已收获'
+                  ? en
+                    ? 'Picked today'
+                    : '今天已收获'
                   : d.planted === null
                     ? canFit(s, 60)
-                      ? '种下草莓'
-                      : '明天再种吧'
+                      ? en
+                        ? 'Plant berries'
+                        : '种下草莓'
+                      : en
+                        ? 'Plant tomorrow'
+                        : '明天再种吧'
                     : s.clock < d.planted + 60
-                      ? time(d.planted + 60) + ' 成熟'
-                      : '采摘草莓'}
+                      ? en
+                        ? 'Ready at ' + time(d.planted + 60)
+                        : time(d.planted + 60) + ' 成熟'
+                      : en
+                        ? 'Pick berries'
+                        : '采摘草莓'}
               </button>
             </>
           )}
           {panel === 'goal' && (
             <>
+              <Clock value={s.clock} />
+              {s.history.length > 0 && (
+                <p className="balance">
+                  {en ? 'Yesterday’s profit' : '昨天的盈亏'} <b>{s.history[0].net}</b>
+                  {en ? 'Cash now' : '现在有'} <Coin>{s.cash}</Coin>
+                </p>
+              )}
               <div className="hint">
-                <b>{event(s).title}</b>　{event(s).info}
+                <b>{t(event(s).title)}</b>　{t(event(s).info)}
               </div>
               <h3>
-                {level ? '第 ' + (s.level + 1) + ' 关 · ' + level.name : '自由经营'}　{time(s.clock)} –
-                17:00
+                {level
+                  ? (en ? 'Level ' + (s.level + 1) + ' · ' : '第 ' + (s.level + 1) + ' 关 · ') +
+                    t(level.name)
+                  : en
+                    ? 'Free play'
+                    : '自由经营'}
+                　{time(s.clock)} – 17:00
               </h3>
-              {tasks(s).map((t) => (
-                <div className="task" key={t.name}>
-                  {t.name} {t.goal} {t.unit}
-                  <span>{t.value >= t.goal ? <Check /> : t.value + ' / ' + t.goal}</span>
+              {tasks(s).map((task) => (
+                <div className="task" key={task.name}>
+                  {task.goal === 0
+                    ? en
+                      ? 'Cover all costs'
+                      : '收入够付今天的开销'
+                    : en
+                      ? t(task.name) + ' · ' + task.goal
+                      : task.name + ' ' + task.goal + ' ' + task.unit}
+                  <span>
+                    {task.value >= task.goal ? (
+                      <Check />
+                    ) : task.goal === 0 ? (
+                      en ? (
+                        'Need ' + -task.value
+                      ) : (
+                        '还差 ' + -task.value
+                      )
+                    ) : (
+                      task.value + ' / ' + task.goal
+                    )}
+                  </span>
                 </div>
               ))}
               {level && (
                 <div className="reward">
                   <Art id={'pet' + (s.level + 1)} />
                   <span>
-                    过关后，{pets[s.level + 1][0]}会来报到！<small>每天多准备 1 枚猫粮钱</small>
+                    {en
+                      ? 'Unlock ' + cat(s.level + 1) + ' for adoption!'
+                      : '过关后可以领养' + cat(s.level + 1) + '！'}
+                    <small>{en ? 'Save 1 more coin a day for food.' : '每天多准备 1 枚猫粮钱'}</small>
                   </span>
                 </div>
               )}
-              <p>{done ? '目标完成！可以继续营业，也可以打烊。' : '看题时钟不会走，放心慢慢想。'}</p>
+              <p>
+                {done
+                  ? en
+                    ? 'Goals met! Keep playing or close up.'
+                    : '目标完成！可以继续营业，也可以打烊。'
+                  : en
+                    ? 'Plan your day. Time only moves when you work.'
+                    : '想一想今天先做什么，只有做事才花时间。'}
+              </p>
               <div className="choice-row">
                 <button className="soft" onClick={() => open('help')}>
-                  怎么玩
+                  {en ? 'How to play' : '怎么玩'}
                 </button>
                 <button className="primary" onClick={() => (done ? open('close') : hide())}>
-                  {done ? '去打烊' : '继续营业'}
+                  {done ? (en ? 'Close up' : '去打烊') : en ? 'Keep playing' : '继续营业'}
                 </button>
               </div>
             </>
@@ -715,43 +1047,80 @@ export default function Home() {
           {panel === 'welcome' && (
             <div className="welcome">
               <Art id={'pet' + s.level} />
-              <h2>
-                {pets[s.level][0]} · {pets[s.level][1]}
-              </h2>
+              <h2>{cat(s.level)}</h2>
+              <p className="balance">
+                {en ? 'Profit yesterday' : '昨天净赚'} <b>+{s.history[0].net}</b>
+                {en ? 'Cash now' : '现在有'} <Coin>{s.cash}</Coin>
+              </p>
               <p>
-                {pets[s.level][2]}。现在有 {s.bond.length} 只猫，每天要花 {s.bond.length} 枚猫粮钱。
+                {en
+                  ? t(pets[s.level][2]) +
+                    '. Adopt for ' +
+                    adoptionFee(s.level) +
+                    ' coins in the Cat Room.'
+                  : pets[s.level][2] + '。去猫咪乐园花 ' + adoptionFee(s.level) + ' 枚就能领养。'}
               </p>
               <p className="hint">
-                今天是{event(s).title}！{event(s).info}
+                {en
+                  ? t(event(s).title) + '! ' + t(event(s).info)
+                  : '今天是' + event(s).title + '！' + event(s).info}
               </p>
               <button className="primary" onClick={() => open('goal')}>
-                {level ? '看看新目标' : '开启自由经营'} <ArrowRight />
+                {level ? (en ? 'New goals' : '看看新目标') : en ? 'Start free play' : '开启自由经营'}{' '}
+                <ArrowRight />
               </button>
             </div>
           )}
           {panel === 'cats' && (
             <>
+              <button className="primary" onClick={() => open('adopt')}>
+                {en ? 'Adopt & expand' : '领养与扩建'}
+              </button>
               <button className="soft" onClick={() => open('album')}>
                 <Sparkles size={17} />
-                探索贴纸册　{s.secrets.length} / 4
+                {en ? 'Sticker Book' : '探索贴纸册'}　{s.secrets.length} / 4
               </button>
               <p>
-                已结识 {s.bond.length} / {pets.length} 只猫 · 每日猫粮 {s.bond.length} 枚
+                {en
+                  ? 'Cats ' +
+                    s.bond.length +
+                    ' / ' +
+                    pets.length +
+                    ' · Food ' +
+                    s.bond.length +
+                    ' coins a day'
+                  : '已结识 ' +
+                    s.bond.length +
+                    ' / ' +
+                    pets.length +
+                    ' 只猫 · 每日猫粮 ' +
+                    s.bond.length +
+                    ' 枚'}
               </p>
               <div className="collection">
                 {pets.map(([name], id) => (
                   <button
                     key={name}
-                    disabled={id >= s.bond.length}
+                    disabled={!s.cats.some((c) => c.id === id)}
                     onClick={() => {
-                      select(id)
+                      select(s.cats.findIndex((c) => c.id === id))
                       hide()
-                      go('lounge')
+                      set({ ...s, room: 'lounge' })
                     }}
                   >
                     <Art id={'pet' + id} />
-                    <b>{name}</b>
-                    <small>{id >= s.bond.length ? '过第 ' + id + ' 关' : '亲密度 ' + s.bond[id]}</small>
+                    <b>{cat(id)}</b>
+                    <small>
+                      {s.cats.some((c) => c.id === id)
+                        ? (en ? 'Bond ' : '亲密度 ') + s.bond[s.cats.findIndex((c) => c.id === id)]
+                        : id < available(s)
+                          ? en
+                            ? 'Available'
+                            : '可领养'
+                          : en
+                            ? 'Win level ' + id
+                            : '过第 ' + id + ' 关'}
+                    </small>
                   </button>
                 ))}
               </div>

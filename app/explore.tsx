@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useLanguage } from './language'
+import { useEffect, useState } from 'react'
 import { Check, Sparkles } from 'lucide-react'
-import { pets, type Game } from '../game/cafe'
+import { guests, order, type Game } from '../game/cafe'
 import { secrets } from '../game/discovery'
 import { Art } from './playroom'
 
 export function PlayDate({ id, finish, hit }: { id: number; finish: () => void; hit: () => void }) {
+  const { en, cat } = useLanguage()
   const [step, stepTo] = useState(0)
   const spots = [
     [78, 71],
@@ -17,14 +19,18 @@ export function PlayDate({ id, finish, hit }: { id: number; finish: () => void; 
   const toys = ['yarn', 'fish', 'star']
   return (
     <div className="playdate">
-      <p>帮{pets[id][0]}追玩具，点中 3 次就能赚小费。慢慢来！</p>
+      <p>
+        {en
+          ? 'Help ' + cat(id) + ' catch the toy! Tap it 3 times for a tip. Take your time.'
+          : '帮' + cat(id) + '追玩具，点中 3 次就能赚小费。慢慢来！'}
+      </p>
       <div className="playfield">
         <span style={at(step + 4)}>
           <Art id={'pet' + id} />
         </span>
         <button
           key={step}
-          aria-label={'抓住玩具 ' + (step + 1)}
+          aria-label={(en ? 'Catch toy ' : '抓住玩具 ') + (step + 1)}
           style={at(step)}
           onClick={() => {
             if (step === 2) {
@@ -57,14 +63,24 @@ export function Stickers({
   active: number
   wear: (index: number) => void
 }) {
+  const { en, t, cat } = useLanguage()
   return (
     <>
-      <div className="dress">
-        <Art id={'pet' + active} />
-        {s.hats[active] >= 0 && <Art id={secrets[s.hats[active]].prize} className="hat" />}
-      </div>
+      {s.cats[active] && (
+        <div className="dress">
+          <Art id={'pet' + s.cats[active].id} />
+          {s.hats[active] >= 0 && <Art id={secrets[s.hats[active]].prize} className="hat" />}
+        </div>
+      )}
       <h3>
-        给{pets[active][0]}戴上贴纸 · {s.secrets.length} / {secrets.length}
+        {s.cats[active]
+          ? en
+            ? 'Stickers for ' + cat(s.cats[active].id)
+            : '给' + cat(s.cats[active].id) + '戴上贴纸'
+          : en
+            ? 'Adopt a cat to wear stickers'
+            : '领养后可以给猫戴贴纸'}{' '}
+        · {s.secrets.length} / {secrets.length}
       </h3>
       {secrets.map(({ prize, name, hint }, i) => {
         const have = s.secrets.includes(i)
@@ -73,16 +89,66 @@ export function Stickers({
             className="product sticker"
             key={prize}
             onClick={() => wear(s.hats[active] === i ? -1 : i)}
-            disabled={!have}
+            disabled={!have || !s.cats.length}
           >
             {have ? <Art id={prize} /> : <Sparkles />}
             <span>
-              {name}
-              <small>{have ? (s.hats[active] === i ? '已戴上，点一下取下' : '点一下戴上') : hint}</small>
+              {t(name)}
+              <small>
+                {have
+                  ? s.hats[active] === i
+                    ? en
+                      ? 'Tap to remove'
+                      : '已戴上，点一下取下'
+                    : en
+                      ? 'Tap to wear'
+                      : '点一下戴上'
+                  : t(hint)}
+              </small>
             </span>
           </button>
         )
       })}
+    </>
+  )
+}
+
+export function CatVisit({ s, slot, finish }: { s: Game; slot: number; finish: () => void }) {
+  const { en, cat, t } = useLanguage()
+  const [ready, setReady] = useState(false)
+  const c = s.cats[slot],
+    name = cat(c.id)
+  const visitor = order(s).guest
+  useEffect(() => {
+    const wait = window.setTimeout(() => setReady(true), 1400)
+    return () => window.clearTimeout(wait)
+  }, [])
+  return (
+    <>
+      <div className={'cat-visit ' + (ready ? 'approached' : '')}>
+        <Art id={s.extension ? 'playground' : 'lounge'} className="preview" />
+        <Art id={'guest' + visitor} className="friend" />
+        <button
+          disabled={!ready}
+          onClick={finish}
+          aria-label={en ? 'Gently pet ' + name : '轻轻摸摸' + name}
+        >
+          <Art id={'pet' + c.id} />
+          {ready && <Art id="heart" className="visit-heart" />}
+        </button>
+      </div>
+      <p aria-live="polite">
+        {ready
+          ? en
+            ? name + ' came over! Tap gently, then give your cat a break.'
+            : name + '主动走过来啦！轻轻摸一下，再让它休息。'
+          : en
+            ? t(guests[visitor]) + ' is waiting quietly. Let ' + name + ' come closer.'
+            : t(guests[visitor]) + '在安静地等，先让' + name + '自己靠近。'}
+      </p>
+      <button className="primary" disabled={!ready} onClick={finish}>
+        {ready ? (en ? 'Gentle pat' : '轻轻摸一下') : en ? 'Waiting quietly…' : '安静等一等…'}
+      </button>
     </>
   )
 }

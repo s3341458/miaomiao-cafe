@@ -1,8 +1,22 @@
 import type { Pair } from './cafe'
 
-export type Voice = 'zh' | 'en' | 'both' | 'off'
-export type Preferences = { music: boolean; voice: Voice; fx: boolean }
-export const defaults: Preferences = { music: true, voice: 'zh', fx: true }
+export type Language = 'en' | 'zh'
+export type Preferences = { music: boolean; language: Language; narration: boolean; fx: boolean }
+export const defaults: Preferences = { music: true, language: 'en', narration: true, fx: true }
+export function readPreferences(raw: string | null): Preferences {
+  try {
+    const p = JSON.parse(raw || 'null')
+    // The old voice preference only controlled playback, never the interface.
+    return {
+      language: p?.language === 'zh' ? 'zh' : 'en',
+      music: p?.music !== false,
+      fx: p?.fx !== false,
+      narration: typeof p?.narration === 'boolean' ? p.narration : p?.voice !== 'off',
+    }
+  } catch {
+    return defaults
+  }
+}
 
 let ctx: AudioContext | undefined, bus: GainNode | undefined, timer: number | undefined
 let beat = 0,
@@ -136,36 +150,25 @@ export function silence() {
   speaking++
   if ('speechSynthesis' in window) window.speechSynthesis.cancel()
 }
-export function speak(words: Pair, voice: Voice, unavailable: () => void) {
+export function speak(words: Pair, language: Language, unavailable: () => void) {
   silence()
-  if (voice === 'off') return
-  if (!('speechSynthesis' in window) || !window.SpeechSynthesisUtterance) {
+  if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) {
     unavailable()
     return
   }
   const token = speaking
-  const parts = voice === 'both' ? [0, 1] : [voice === 'zh' ? 0 : 1]
-  function play(i: number) {
-    if (token !== speaking || i >= parts.length) return
-    const idx = parts[i],
-      lang = idx ? 'en-AU' : 'zh-CN'
-    const u = new SpeechSynthesisUtterance(words[idx])
-    const voices = window.speechSynthesis.getVoices()
-    const chosen =
-      voices.find((v) => v.lang.replace('_', '-') === lang) ||
-      voices.find((v) => v.lang.startsWith(idx ? 'en' : 'zh'))
-    if (chosen) u.voice = chosen
-    u.lang = lang
-    u.rate = 0.9
-    u.pitch = 1.06
-    u.onend = () => play(i + 1)
-    u.onerror = (e) => {
-      if (token === speaking && e.error !== 'canceled' && e.error !== 'interrupted') {
-        unavailable()
-        play(i + 1)
-      }
-    }
-    window.speechSynthesis.speak(u)
+  const lang = language === 'en' ? 'en-AU' : 'zh-CN'
+  const u = new SpeechSynthesisUtterance(words[language === 'en' ? 1 : 0])
+  const voices = window.speechSynthesis.getVoices()
+  const chosen =
+    voices.find((v) => v.lang.replace('_', '-') === lang) ||
+    voices.find((v) => v.lang.startsWith(language))
+  if (chosen) u.voice = chosen
+  u.lang = lang
+  u.rate = 0.9
+  u.pitch = 1.06
+  u.onerror = (e) => {
+    if (token === speaking && e.error !== 'canceled' && e.error !== 'interrupted') unavailable()
   }
-  play(0)
+  window.speechSynthesis.speak(u)
 }

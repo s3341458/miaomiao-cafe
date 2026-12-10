@@ -1,7 +1,8 @@
+import { useLanguage } from './language'
 import { secrets } from '../game/discovery'
 import { useRef, useState, type ReactNode, type PointerEvent } from 'react'
-import { Check, Lightbulb, LightbulbOff, MoonStar, ShoppingBasket, Sprout, Stars } from 'lucide-react'
-import { guests, menu, order, pets, CLOSE, type Game } from '../game/cafe'
+import { Lightbulb, LightbulbOff, MoonStar, ShoppingBasket, Sprout, Stars } from 'lucide-react'
+import { guests, menu, order, hasGuest, canPat, CLOSE, type Game } from '../game/cafe'
 
 export function Art({ id, alt = '', className = '' }: { id: string; alt?: string; className?: string }) {
   return <img src={'/art/' + id + '.webp'} alt={alt} draggable={false} className={'art ' + className} />
@@ -92,7 +93,13 @@ export function Scene({
   secret,
   tip,
   feed,
+  clean,
+  adopt,
+  paidPat,
 }: {
+  clean: () => void
+  adopt: () => void
+  paidPat: () => void
   s: Game
   main: () => void
   pet: (id: number) => void
@@ -109,19 +116,29 @@ export function Scene({
   celebrate: number
   onSelect: (id: number) => void
 }) {
+  const { en, t, cat } = useLanguage()
   const o = order(s),
     r = s.room,
     inLounge = r === 'lounge',
-    customer = r === 'cafe' || r === 'garden'
+    customer = (r === 'cafe' || r === 'garden') && hasGuest(s)
   const [chase, setChase] = useState<{ p: Point; turn: number } | null>(null)
   const [guest, setGuest] = useState({ x: r === 'garden' ? 31 : 43, y: 85 })
   const ids = inLounge
     ? Array.from({ length: Math.min(4, s.bond.length) }, (_, idx) => (active + idx) % s.bond.length)
-    : [active]
+    : s.cats[active]?.health === 'well'
+      ? [active]
+      : []
+  const current = s.cats[active]
   const [rubs, rub] = useState(0)
   const lit = s.lights[r] || r === 'garden'
+  const name = t(guests[o.guest])
+  const complete = s.phase === 'cooking' && s.tray.length === o.items.length
   const ready = s.phase === 'ready'
   function throwBall(p: Point) {
+    if (!current || current.health !== 'well') {
+      tip(en ? 'Let your cat rest today.' : '今天让猫咪好好休息吧。')
+      return
+    }
     if (inLounge && p.x > 59 && p.y < 43) {
       secret(2)
       return
@@ -130,28 +147,36 @@ export function Scene({
     pet(active)
   }
   return (
-    <div className={'scene ' + r + (!lit ? ' dim' : '') + (s.clock >= 15 * 60 ? ' late' : '')}>
+    <div
+      className={
+        'scene ' +
+        r +
+        (inLounge ? ' wing-' + s.extension : '') +
+        (!lit ? ' dim' : '') +
+        (s.clock >= 15 * 60 ? ' late' : '')
+      }
+    >
       <img
         key={r}
         className="room-art"
-        src={'/art/' + r + '.webp'}
+        src={'/art/' + (inLounge && s.extension ? 'playground' : r) + '.webp'}
         alt=""
         draggable={false}
         fetchPriority="high"
       />
       <div className="status">
         <i />
-        {s.clock === CLOSE ? '准备打烊' : '营业中'}
+        {s.clock === CLOSE ? (en ? 'Closing' : '准备打烊') : en ? 'Open' : '营业中'}
       </div>
       <div className="shade" />
       {r === 'garden' &&
         s.today.planted !== null &&
         !s.today.harvest &&
-        s.clock >= s.today.planted + 60 && <span className="ripe">成熟啦！</span>}
+        s.clock >= s.today.planted + 60 && <span className="ripe">{en ? 'Ready!' : '成熟啦！'}</span>}
       {r !== 'garden' && (
         <button
           className={'light ' + (lit ? 'lit' : '')}
-          aria-label={lit ? '关灯' : '开灯'}
+          aria-label={lit ? (en ? 'Lights off' : '关灯') : en ? 'Lights on' : '开灯'}
           aria-pressed={lit}
           onClick={light}
         >
@@ -160,32 +185,66 @@ export function Scene({
       )}
       <button className="night" onClick={close}>
         <MoonStar size={17} strokeWidth={2.6} />
-        打烊
+        {en ? 'Close up' : '打烊'}
       </button>
       {r === 'cafe' && (
         <>
           <button
             className="hot sign"
-            aria-label="摸摸墙上的猫脸"
+            aria-label={en ? 'Pat the cat sign' : '摸摸墙上的猫脸'}
             onClick={() => {
               rub(rubs + 1)
               if (rubs >= 2) {
                 secret(0)
                 rub(0)
-              } else tip(rubs === 0 ? '喵？' : '喵喵！')
+              } else tip(rubs === 0 ? (en ? 'Meow?' : '喵？') : en ? 'Meow meow!' : '喵喵！')
             }}
           />
-          <button className="hot counter" aria-label="点击收银台接单" onClick={main} />
-          <button className="hot pastries" aria-label="查看今日订单" onClick={main} />
+          <button
+            className="host-name"
+            onClick={() =>
+              tip(
+                en
+                  ? 'Hi, I’m Xiao Zhi! Tap a guest to help them.'
+                  : '我是招待员小之，点客人就能招待啦！',
+              )
+            }
+          >
+            {en ? 'Xiao Zhi' : '小之'}
+          </button>
+          <button
+            className="hot counter"
+            aria-label={en ? 'Tap the till' : '点击收银台接单'}
+            onClick={main}
+          />
+          <button
+            className="hot pastries"
+            aria-label={en ? 'See the order' : '查看今日订单'}
+            onClick={main}
+          />
           <i className="steam" />
           <i className="steam two" />
         </>
       )}
       {customer && (
-        <Move label={'客人' + guests[o.guest]} pos={guest} kind="visitor" click={main} drop={setGuest}>
+        <Move
+          label={
+            ready
+              ? en
+                ? 'Give order to ' + name
+                : '把餐交给' + name
+              : en
+                ? 'Guest ' + name
+                : '客人' + name
+          }
+          pos={guest}
+          kind={ready ? 'visitor waiting-meal' : 'visitor'}
+          click={main}
+          drop={setGuest}
+        >
           <span className="bubble">
             {ready ? (
-              <Check size={26} strokeWidth={4} />
+              <span className="guest-tap">{en ? 'Tap me!' : '点我收餐！'}</span>
             ) : (
               o.items.map((n, i) => <Art id={menu[n].id} key={i} />)
             )}
@@ -196,23 +255,50 @@ export function Scene({
       {customer && ready && (
         <Move
           pos={{ x: r === 'garden' ? 14 : 23, y: 90 }}
-          label="把餐盘送给客人"
+          label={en ? 'Serve the tray' : '把餐盘送给客人'}
           kind="meal"
           click={main}
           drop={(p) => {
-            if (Math.abs(p.x - guest.x) < 18 && Math.abs(p.y - guest.y) < 30) main()
+            if (Math.abs(p.x - guest.x) < 18 && Math.abs(p.y - guest.y) < 42) main()
+            else tip(en ? 'Tap ' + name + ' to serve.' : '点' + name + '就可以送餐啦！')
           }}
         >
+          <span className="tray-label">{en ? 'Serve' : '送餐'}</span>
           {o.items.map((n, i) => (
             <Art id={menu[n].id} key={i} />
           ))}
         </Move>
       )}
+      {ready && customer && (
+        <div className="serve-help" role="status">
+          {en ? 'Tap ' + name + ' or drag the tray to them.' : '点' + name + '，或把餐盘拖给客人。'}
+        </div>
+      )}
+      {ready && customer && guest.x > 30 && guest.y > 64 && (
+        <svg className={'serve-arrow ' + r} viewBox="0 0 80 60" aria-hidden="true">
+          <path
+            d="M5 49 Q20 6 63 16 M48 4 L67 16 L50 31"
+            stroke="#623824"
+            strokeWidth="13"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            fill="none"
+          />
+          <path
+            d="M5 49 Q20 6 63 16 M48 4 L67 16 L50 31"
+            stroke="#ffdb47"
+            strokeWidth="7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            fill="none"
+          />
+        </svg>
+      )}
       {r !== 'kitchen' &&
         ids.map((id, i) => (
           <Move
             key={id + '-' + (i === 0 ? chase?.turn : '')}
-            label={'摸摸' + pets[id][0]}
+            label={(en ? 'Pet ' : '摸摸') + cat(s.cats[id].id)}
             pos={
               i === 0 && chase
                 ? chase.p
@@ -228,7 +314,7 @@ export function Scene({
               if (inLounge) onSelect(id)
             }}
           >
-            <Art id={'pet' + id} className="figure" />
+            <Art id={'pet' + s.cats[id].id} className="figure" />
             {s.hats[id] >= 0 && <Art id={secrets[s.hats[id]].prize} className="hat" />}
             {i === 0 && (
               <span key={celebrate} className={'love ' + (celebrate ? 'burst' : '')}>
@@ -237,9 +323,9 @@ export function Scene({
             )}
           </Move>
         ))}
-      {r !== 'kitchen' && (
+      {r !== 'kitchen' && current?.health === 'well' && (
         <Move
-          label="扔毛线球"
+          label={en ? 'Throw the yarn' : '扔毛线球'}
           pos={{ x: inLounge ? 53 : 62, y: 92 }}
           kind="ball"
           click={() => throwBall({ x: chase && chase.p.x < 50 ? 66 : 22, y: 90 })}
@@ -248,10 +334,10 @@ export function Scene({
           <Art id="yarn" />
         </Move>
       )}
-      {inLounge && !s.today.fed.includes(active) && (
+      {inLounge && current && !s.today.fed.includes(active) && (
         <Move
           key={'food' + active}
-          label={'喂食' + pets[active][0]}
+          label={(en ? 'Feed ' : '喂食') + cat(current.id)}
           pos={{ x: 69, y: 97 }}
           kind="bowl"
           click={feed}
@@ -260,9 +346,9 @@ export function Scene({
           <Art id="food" />
         </Move>
       )}
-      {inLounge && (
+      {inLounge && current?.health === 'well' && (
         <Move
-          label="逗猫小鱼"
+          label={en ? 'Fish toy' : '逗猫小鱼'}
           pos={{ x: 26, y: 92 }}
           kind="ball"
           click={() => throwBall({ x: 26, y: 91 })}
@@ -276,18 +362,37 @@ export function Scene({
           <button
             className="hot fridge"
             onClick={() => (lit ? shop() : secret(1))}
-            aria-label="打开冰箱"
+            aria-label={en ? 'Open fridge' : '打开冰箱'}
           />
           <button className="pantry" onClick={shop}>
             <ShoppingBasket size={18} />
-            食材 {s.stock}
+            {en ? 'Stock' : '食材'} {s.stock}
           </button>
-          <div className="tray">
-            {s.tray.length ? s.tray.map((n, i) => <Art id={menu[n].id} key={i} />) : '把餐点放在这里'}
-          </div>
+          <button
+            className={'tray' + (complete ? ' full' : '')}
+            onClick={main}
+            aria-label={en ? 'Kitchen tray' : '厨房餐盘'}
+          >
+            {complete && (
+              <span className="tray-next">
+                {s.stock < o.items.length
+                  ? en
+                    ? 'Buy supplies'
+                    : '补充食材'
+                  : en
+                    ? 'Finish order →'
+                    : '完成配餐 →'}
+              </span>
+            )}
+            {s.tray.length
+              ? s.tray.map((n, i) => <Art id={menu[n].id} key={i} />)
+              : en
+                ? 'Put treats here'
+                : '把餐点放在这里'}
+          </button>
           {menu.map((item, i) => (
             <Move
-              label={'选择' + item.name}
+              label={(en ? 'Pick ' : '选择') + t(item.name)}
               pos={{ x: 21 + i * 19.4, y: 96 }}
               key={i}
               kind="dish"
@@ -304,22 +409,61 @@ export function Scene({
       {r === 'garden' && (
         <button
           className="hot fountain"
-          aria-label="摸摸猫咪喷泉"
-          onClick={() => (s.today.harvest ? secret(3) : tip('喷泉说，想尝尝新鲜草莓～'))}
+          aria-label={en ? 'Tap the cat fountain' : '摸摸猫咪喷泉'}
+          onClick={() =>
+            s.today.harvest
+              ? secret(3)
+              : tip(en ? 'The fountain wants berries!' : '喷泉说，想尝尝新鲜草莓～')
+          }
         />
       )}
-      {inLounge && (
+      {inLounge && current && (
         <button
           className="hot dream"
-          aria-label="看看桥上的小猫"
-          onClick={() => (chase ? secret(2) : tip('它在梦里追毛线球呢！'))}
+          aria-label={en ? 'Explore the cat tree' : '探索猫爬架'}
+          onClick={() => (chase ? secret(2) : tip(en ? 'Try the ball of yarn!' : '试试红毛线球！'))}
         />
       )}
       {r === 'garden' && (
         <button className="plant" onClick={plant}>
           <Sprout size={18} />
-          草莓园
+          {en ? 'Berries' : '草莓园'}
         </button>
+      )}
+      {r === 'cafe' && !current && (
+        <button className="adopt-sign" onClick={adopt}>
+          <Art id="house" />
+          {en ? 'Adopt a cat' : '领养猫咪'} <span>10</span>
+          <Art id="coin" />
+        </button>
+      )}
+      {customer && current && canPat(s, active) && (
+        <button className="pat-order" onClick={paidPat}>
+          {en ? 'Guest pets ' + cat(current.id) : '客人摸摸' + cat(current.id)} ·{' '}
+          {en ? '15 min' : '15 分钟'} ＋4
+        </button>
+      )}
+      {inLounge && (
+        <button
+          className={'litter ' + (s.litter ? 'dirty' : '')}
+          aria-label={en ? 'Scoop litter' : '铲猫砂'}
+          onClick={clean}
+        >
+          <Art id="litter" />
+          {s.litter > 0 && (
+            <>
+              <i />
+              <span>
+                {en ? 'Scoop' : '铲砂'} · {s.litter}
+              </span>
+            </>
+          )}
+        </button>
+      )}
+      {inLounge && current && current.health !== 'well' && (
+        <div className="resting">
+          {current.health === 'rest' ? (en ? 'Resting' : '休息中') : en ? 'Vet needed' : '需要看诊'}
+        </div>
       )}
       {toast && (
         <div className="toast" role="status">

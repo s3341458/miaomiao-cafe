@@ -43,7 +43,28 @@ export const levels = [
 ]
 export const OPEN = 9 * 60,
   CLOSE = 17 * 60
+export type Cat = {
+  id: number
+  adopted: number
+  vaccinated: boolean
+  health: 'well' | 'sick' | 'medicine' | 'rest'
+}
+export type Payment = {
+  paid: number
+  coins: number[]
+  reaction: 'waiting' | 'angry' | 'honest'
+  upset: boolean
+}
 export type Day = {
+  catFood: number
+  vet: number
+  adoptions: number
+  building: number
+  shortfall: number
+  patIncome: number
+  pats: number[]
+  patGuest: number
+
   sales: number
   tips: number
   supplies: number
@@ -58,6 +79,14 @@ export type Day = {
   petted: number[]
 }
 const fresh = (): Day => ({
+  catFood: 0,
+  vet: 0,
+  adoptions: 0,
+  building: 0,
+  shortfall: 0,
+  patIncome: 0,
+  pats: [],
+  patGuest: -1,
   sales: 0,
   tips: 0,
   supplies: 0,
@@ -74,7 +103,14 @@ const fresh = (): Day => ({
 export const start = () => ({
   day: 1,
   level: 0,
-  cash: 60,
+  cash: 0,
+  debt: 0,
+  cats: [] as Cat[],
+  food: 0,
+  litter: 0,
+  extension: 0,
+  payment: null as Payment | null,
+
   hearts: 0,
   stock: 6,
   clock: OPEN,
@@ -84,12 +120,12 @@ export const start = () => ({
   ticket: 0,
   phase: 'waiting' as 'waiting' | 'cooking' | 'ready',
   tray: [] as number[],
-  bond: [0],
+  bond: [] as number[],
   lights: { cafe: true, kitchen: true, lounge: false, garden: false },
   lightMinutes: 0,
   visits: guests.map(() => 0),
   secrets: [] as number[],
-  hats: [-1],
+  hats: [] as number[],
   today: fresh(),
   history: [] as { day: number; net: number; income: number; cost: number }[],
 })
@@ -136,6 +172,7 @@ export const playTip = (s: Game, id: number) =>
 export function feed(s: Game, id: number) {
   if (
     s.room !== 'lounge' ||
+    s.food <= 0 ||
     s.today.fed.includes(id) ||
     !Number.isInteger(id) ||
     id < 0 ||
@@ -146,22 +183,143 @@ export function feed(s: Game, id: number) {
     ...s,
     bond: s.bond.map((n, i) => (i === id ? n + 1 : n)),
     hearts: s.hearts + 1,
+    food: s.food - 1,
+    litter: s.litter + 1,
     today: { ...s.today, fed: [...s.today.fed, id] },
   }
 }
 export const lighting = (s: Game) => Math.floor(s.lightMinutes / 180)
 function elapsed(s: Game, mins: number) {
   const count = Object.values(s.lights).filter(Boolean).length
-  return { clock: s.clock + mins, lightMinutes: s.lightMinutes + mins * count }
+  const cycles = Math.floor((s.clock + mins - OPEN) / 120) - Math.floor((s.clock - OPEN) / 120)
+  return {
+    clock: s.clock + mins,
+    lightMinutes: s.lightMinutes + mins * count,
+    litter: s.litter + cycles * s.cats.length,
+  }
 }
+export const capacity = [1, 3, 6, 12]
+export const buildingPrices = [14, 24, 36]
+export const adoptionFee = (id: number) => 10 + Math.floor(id / 3) * 2
+export const available = (s: Game) => Math.min(s.level + 1, pets.length)
+export const hungry = (s: Game) => s.cats.length - s.today.fed.length
+export const foodNeeded = (s: Game) => Math.max(0, hungry(s) - s.food)
+export const attendance = (s: Game) =>
+  4 + 2 * s.cats.filter((c, i) => c.health === 'well' && s.today.fed.includes(i)).length
+export const hasGuest = (s: Game) =>
+  s.phase !== 'waiting' || (s.today.served < attendance(s) && canFit(s, serviceTime(s)))
 export function accounts(s: Game) {
-  const rent = 5 + (s.garden ? 4 : 0),
-    power = 2 + lighting(s) + (s.garden ? 1 : 0) + (s.oven ? 1 : 0),
-    food = s.bond.length
-  const due = rent + power + food,
-    income = s.today.sales + s.today.tips
-  const cost = due + s.today.supplies + s.today.equipment
+  const d = s.today
+  const rent = 5 + s.extension + (s.garden ? 4 : 0)
+  const power = 2 + lighting(s) + (s.garden ? 1 : 0) + (s.oven ? 1 : 0)
+  const food = foodNeeded(s)
+  const due = rent + power + food + s.debt
+  const income = d.sales + d.tips + d.patIncome
+  const cost =
+    rent +
+    power +
+    food +
+    d.supplies +
+    d.equipment +
+    d.catFood +
+    d.vet +
+    d.adoptions +
+    d.building +
+    d.shortfall
   return { rent, power, food, due, income, cost, net: income - cost, closing: s.cash - due }
+}
+// Keep meals already in the pantry out of tomorrow's cash requirement.
+export function reserve(s: Game) {
+  const bowlsLeft = Math.max(0, s.food - hungry(s))
+  return 5 + s.extension + 2 + Number(s.oven) + Math.max(0, s.cats.length - bowlsLeft)
+}
+export function adopt(s: Game, id: number): Game {
+  const fee = adoptionFee(id)
+  if (
+    !Number.isInteger(id) ||
+    id < 0 ||
+    id >= available(s) ||
+    s.cats.some((c) => c.id === id) ||
+    s.cats.length >= capacity[s.extension] ||
+    fee > s.cash
+  )
+    return s
+  return {
+    ...s,
+    cash: s.cash - fee,
+    cats: [...s.cats, { id, adopted: s.day, health: 'well', vaccinated: false }],
+    bond: [...s.bond, 0],
+    hats: [...s.hats, -1],
+    room: 'lounge',
+    today: { ...s.today, adoptions: s.today.adoptions + fee },
+  }
+}
+export function expand(s: Game): Game {
+  const fee = buildingPrices[s.extension]
+  if (!fee || s.cash < fee || s.cats.length < capacity[s.extension]) return s
+  return {
+    ...s,
+    cash: s.cash - fee,
+    extension: s.extension + 1,
+    today: { ...s.today, building: s.today.building + fee },
+  }
+}
+export function buyFood(s: Game, count: number): Game {
+  if (!Number.isInteger(count) || count < 1 || s.cash < count) return s
+  return {
+    ...s,
+    cash: s.cash - count,
+    food: s.food + count,
+    today: { ...s.today, catFood: s.today.catFood + count },
+  }
+}
+export function scoop(s: Game): Game {
+  if (!s.litter) return s
+  return { ...s, litter: 0, hearts: s.hearts + 1 }
+}
+export function vetVisit(s: Game, slot: number): Game {
+  const c = s.cats[slot]
+  if (!c || c.health === 'rest' || (c.health === 'well' && c.vaccinated)) return s
+  const fee = c.health === 'sick' ? 3 : c.health === 'well' ? 2 : 0
+  if (s.cash < fee) return s
+  const next: Cat =
+    c.health === 'well'
+      ? { ...c, vaccinated: true }
+      : { ...c, health: c.health === 'sick' ? 'medicine' : 'rest' }
+  return {
+    ...s,
+    cats: s.cats.map((x, i) => (i === slot ? next : x)),
+    cash: s.cash - fee,
+    today: { ...s.today, vet: s.today.vet + fee },
+  }
+}
+export const working = (s: Game, i: number) =>
+  s.cats[i]?.health === 'well' && s.today.fed.includes(i) && s.litter < 3
+export function canPat(s: Game, i: number) {
+  return (
+    (s.room === 'cafe' || s.room === 'garden') &&
+    working(s, i) &&
+    !s.today.pats.includes(i) &&
+    s.today.patGuest !== s.today.served &&
+    s.phase === 'waiting' &&
+    hasGuest(s) &&
+    canFit(s, 15 + serviceTime(s))
+  )
+}
+export function patVisit(s: Game, i: number): Game {
+  if (!canPat(s, i)) return s
+  return {
+    ...s,
+    ...elapsed(s, 15),
+    cash: s.cash + 4,
+    hearts: s.hearts + 1,
+    today: {
+      ...s.today,
+      pats: [...s.today.pats, i],
+      patGuest: s.today.served,
+      patIncome: s.today.patIncome + 4,
+    },
+  }
 }
 export const serviceTime = (s: Game) => (s.level < 2 ? 60 : s.level < 5 ? 45 : 30) - (s.oven ? 15 : 0)
 export const canFit = (s: Game, mins: number) => s.clock + mins <= CLOSE
@@ -174,6 +332,8 @@ export function tasks(s: Game) {
   if (l.patio) rows.push({ name: '露台送餐', value: d.patio, goal: l.patio, unit: '次' })
   if (l.harvest) rows.push({ name: '采摘草莓', value: d.harvest, goal: l.harvest, unit: '次' })
   if (l.profit) rows.push({ name: '净赚金币', value: accounts(s).net, goal: l.profit, unit: '枚' })
+  if (s.level === 0) rows.push({ name: '领养猫咪', value: s.cats.length, goal: 1, unit: '只' })
+  if (!l.profit) rows.push({ name: '今天不亏钱', value: accounts(s).net, goal: 0, unit: '枚' })
   return rows
 }
 export const passed = (s: Game) => tasks(s).every((t) => t.value >= t.goal)
@@ -194,23 +354,41 @@ export function cook(s: Game) {
     room: 'cafe' as Room,
   }
 }
-export function deliver(s: Game) {
+export function serve(s: Game): Game {
+  if (s.payment || s.phase !== 'ready' || !(s.room === 'cafe' || (s.room === 'garden' && s.garden)))
+    return s
+  const bill = order(s).price
+  const paid = bill > 15 ? 20 : bill > 10 ? 15 : s.today.served === 0 ? 15 : 10
+  return { ...s, payment: { paid, coins: [], reaction: 'waiting', upset: false } }
+}
+export const changeTotal = (p: Payment) => p.coins.reduce((sum, x) => sum + x, 0)
+export function settle(s: Game): Game {
+  const p = s.payment
+  if (!p) return s
+  const extra = changeTotal(p) - (p.paid - order(s).price)
+  if (extra < 0) return { ...s, payment: { ...p, upset: true, reaction: 'angry' } }
+  if (extra > 0 && [0, 3, 4].includes(order(s).guest))
+    return { ...s, payment: { ...p, reaction: 'honest' } }
+  if (extra > order(s).price + s.cash) return s
+
   if (s.phase !== 'ready' || !(s.room === 'cafe' || (s.room === 'garden' && s.garden))) return s
   const patio = Number(s.room === 'garden'),
     price = order(s).price,
     guest = order(s).guest
-  const tips = patio * 2 + eventTip(s) + (wish(s).ok ? wish(s).bonus : 0)
+  const tips = patio * 2 + eventTip(s) + (!p.upset && wish(s).ok ? wish(s).bonus : 0)
   return {
     ...s,
     phase: 'waiting' as const,
     ticket: 0,
     tray: [],
     visits: s.visits.map((n, i) => n + Number(i === guest)),
-    cash: s.cash + price + tips,
-    hearts: s.hearts + 1,
+    payment: null,
+    cash: s.cash + price + tips - extra,
+    hearts: Math.max(0, s.hearts + (p.upset ? -1 : 1)),
     today: {
       ...s.today,
       sales: s.today.sales + price,
+      shortfall: s.today.shortfall + extra,
       tips: s.today.tips + tips,
       patio: s.today.patio + patio,
       served: s.today.served + 1,
@@ -221,7 +399,7 @@ export function buy(s: Game, kind: 'garden' | 'oven' | 'small' | 'large') {
   const price = { garden: 0, oven: 25, small: 3, large: 5 }[kind],
     count = kind === 'small' ? 3 : kind === 'large' ? 6 : 0
   if (
-    s.cash < price ||
+    (s.cash < price && !(kind === 'small' && s.stock < order(s).items.length)) ||
     (kind === 'garden' && s.garden) ||
     (kind === 'oven' && s.oven) ||
     s.clock >= CLOSE
@@ -232,7 +410,8 @@ export function buy(s: Game, kind: 'garden' | 'oven' | 'small' | 'large') {
     return { ...s, oven: true, cash: s.cash - price, today: { ...s.today, equipment: price } }
   return {
     ...s,
-    cash: s.cash - price,
+    cash: Math.max(0, s.cash - price),
+    debt: s.debt + Math.max(0, price - s.cash),
     stock: s.stock + count,
     today: { ...s.today, supplies: s.today.supplies + price, bought: s.today.bought + count },
   }
@@ -240,9 +419,11 @@ export function buy(s: Game, kind: 'garden' | 'oven' | 'small' | 'large') {
 export function care(s: Game, id: number, visit: boolean) {
   const d = s.today
   if (
-    id < 0 ||
-    id >= s.bond.length ||
-    (visit ? s.room !== 'lounge' || d.visited.includes(id) || !canFit(s, 30) : d.petted.includes(id))
+    !s.cats[id] ||
+    s.cats[id].health !== 'well' ||
+    (visit
+      ? !working(s, id) || s.room !== 'lounge' || d.visited.includes(id) || !canFit(s, 30)
+      : d.petted.includes(id))
   )
     return s
   const tip = visit ? playTip(s, id) : 0
@@ -268,21 +449,32 @@ export function berries(s: Game) {
   return { ...s, stock: s.stock + yieldSize(s), today: { ...d, harvest: 1 } }
 }
 export function closeDay(s: Game): Game {
+  if (s.payment) return s
   const { net, income, cost, closing } = accounts(s)
   const up = passed(s) && s.level < levels.length
-  const bond = up ? [...s.bond, 0] : s.bond
+  const cats = s.cats.map((c): Cat => {
+    if (c.health === 'rest') return { ...c, health: 'well' }
+    if (c.health === 'well' && (s.day + 1 - c.adopted) % (c.vaccinated ? 9 : 5) === 2)
+      return { ...c, health: 'sick' }
+    return c
+  })
   return {
     ...start(),
     day: s.day + 1,
     level: s.level + Number(up),
-    cash: Math.max(10, closing),
+    cash: Math.max(0, closing),
+    debt: Math.max(0, -closing),
+    cats,
+    food: Math.max(0, s.food - hungry(s)),
+    extension: s.extension,
+    litter: s.litter + hungry(s),
     stock: s.stock,
-    bond,
+    bond: s.bond,
     hearts: s.hearts,
     oven: s.oven,
     visits: s.visits,
     secrets: s.secrets,
-    hats: up ? [...s.hats, -1] : s.hats,
+    hats: s.hats,
     history: [{ day: s.day, net, income, cost }, ...s.history].slice(0, 7),
   }
 }
@@ -294,40 +486,6 @@ export const describeOrder = (s: Game): Pair => {
     'May I have ' + foods.map((x) => 'a ' + x.en).join(' and ') + ', please? ' + wish(s).en,
   ]
 }
-export function quiz(s: Game) {
-  const o = order(s),
-    mins = serviceTime(s),
-    serial = s.today.served
-  const kind = serial % 3 === 1 ? 'clock' : s.level >= 1 && serial % 3 === 2 ? 'change' : 'total'
-  const answer = kind === 'clock' ? s.clock + mins : kind === 'change' ? 20 - o.price : o.price
-  const prices = o.items.map((i) => menu[i].price)
-  const question: Pair =
-    kind === 'clock'
-      ? [
-          `现在是${time(s.clock)}，做餐要${mins}分钟，几点做好？`,
-          `It is ${time(s.clock)}. Cooking takes ${mins} minutes. When will the order be ready?`,
-        ]
-      : kind === 'change'
-        ? [
-            `一共${o.price}枚金币，客人给了20枚，找回几枚？`,
-            `The bill is ${o.price} coins. They paid twenty. How much change?`,
-          ]
-        : [
-            prices.join('加') + '，一共要付几枚金币？',
-            prices.join(' plus ') + '. How many coins altogether?',
-          ]
-  const step = kind === 'clock' ? (s.level < 2 ? 30 : 15) : 1
-  const choices = [answer, answer + step, answer - step]
-  if ((s.day + serial) % 2) choices[2] = answer + step * 2
-  const shift = (s.day * 2 + serial + s.level) % 3
-  const hint =
-    kind === 'clock'
-      ? `长针走一大格是 5 分钟，向前数 ${mins / 5} 格。`
-      : kind === 'change'
-        ? `从 ${o.price} 开始往上数，数到 20 一共走几步？`
-        : `先从 ${prices[0]} 开始，再往上数 ${prices.slice(1).join(' 格和 ')} 格。`
-  return { kind, answer, question, hint, choices: choices.slice(shift).concat(choices.slice(0, shift)) }
-}
 export function restore(text: string | null): Game {
   if (!text) return start()
   try {
@@ -338,7 +496,7 @@ export function restore(text: string | null): Game {
       s.level < 0 ||
       s.level > levels.length ||
       !Array.isArray(s.bond) ||
-      s.bond.length !== s.level + 1 ||
+      s.bond.length > pets.length ||
       !Array.isArray(s.tray) ||
       !Array.isArray(s.history) ||
       !['waiting', 'cooking', 'ready'].includes(s.phase) ||
@@ -349,7 +507,63 @@ export function restore(text: string | null): Game {
       )
     )
       return start()
-    const restored = { ...start(), hats: s.bond.map(() => -1), ...s, today: { ...fresh(), ...s.today } }
+    const legacy = s.cats === undefined
+    if (
+      legacy &&
+      s.day === 1 &&
+      s.level === 0 &&
+      s.cash === 60 &&
+      s.clock === OPEN &&
+      s.phase === 'waiting' &&
+      !s.today.served &&
+      !s.hearts &&
+      !s.secrets?.length &&
+      s.bond.length === 1 &&
+      !s.bond[0] &&
+      !s.garden
+    )
+      return start()
+    const cats = legacy
+      ? s.bond.map((_: number, id: number) => ({
+          id,
+          adopted: s.day,
+          vaccinated: false,
+          health: 'well',
+        }))
+      : s.cats
+    if (
+      !Array.isArray(cats) ||
+      cats.length !== s.bond.length ||
+      cats.some((c) => !Number.isInteger(c.id) || !pets[c.id])
+    )
+      return start()
+    const restored: Game = {
+      ...start(),
+      hats: s.bond.map(() => -1),
+      ...s,
+      cats,
+      extension: legacy ? capacity.findIndex((x) => x >= cats.length) : s.extension,
+      today: { ...fresh(), ...s.today },
+    }
+    if (
+      restored.payment &&
+      (s.phase !== 'ready' ||
+        !(s.room === 'cafe' || (s.room === 'garden' && s.garden)) ||
+        !Array.isArray(restored.payment.coins) ||
+        restored.payment.coins.some((n) => ![1, 2, 5, 10].includes(n)) ||
+        ![10, 15, 20].includes(restored.payment.paid) ||
+        restored.payment.paid < order(restored).price ||
+        changeTotal(restored.payment) > restored.payment.paid)
+    )
+      return start()
+    if (
+      !capacity[restored.extension] ||
+      restored.cats.length > capacity[restored.extension] ||
+      !Number.isInteger(restored.food) ||
+      restored.food < 0 ||
+      restored.hats.some((i) => !Number.isInteger(i) || i < -1 || i >= 4)
+    )
+      return start()
     if (
       !Array.isArray(restored.secrets) ||
       !Array.isArray(restored.hats) ||
@@ -371,12 +585,13 @@ export function wish(s: Game) {
     { text: '想看猫咪玩', en: 'I would love to see a cat play.', ok: s.today.visited.length > 0 },
     { text: '想坐在露台', en: 'I would like to sit outside.', ok: s.room === 'garden' },
     { text: '喜欢亮堂堂的大厅', en: 'I like a bright café.', ok: s.room === 'cafe' && s.lights.cafe },
-    { text: '想摸摸猫咪', en: 'May I pet a kitten?', ok: s.today.petted.length > 0 },
+    { text: '想摸摸猫咪', en: 'May I pet a kitten?', ok: s.today.patGuest === s.today.served },
     {
       text: '喜欢安静的自然光',
       en: 'I prefer daylight with the lights off.',
       ok: s.room === 'cafe' && !s.lights.cafe,
     },
   ]
-  return { ...options[guest], bonus: repeat ? 2 : 1, repeat }
+  const target = (guest === 1 || guest === 4) && !s.cats.length ? options[0] : options[guest]
+  return { ...target, bonus: repeat ? 2 : 1, repeat }
 }

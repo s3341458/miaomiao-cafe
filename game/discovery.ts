@@ -17,10 +17,10 @@ export const secrets = [
   },
   {
     room: 'lounge',
-    name: '桥上的梦',
-    hint: '让红毛线球去找吊桥上睡觉的猫。',
+    name: '猫咪的梦',
+    hint: '在乐园扔毛线球，再点猫爬架。',
     prize: 'fish',
-    line: '它正梦见一条蓝色的小鱼！',
+    line: '猫咪梦见了蓝色的小鱼！',
   },
   {
     room: 'garden',
