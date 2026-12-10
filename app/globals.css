@@ -486,20 +486,22 @@ nav button,
   top: -14%;
   right: 0;
   rotate: 12deg;
-  animation: bob 2s infinite;
-}
-.love.burst {
-  animation: love 0.72s ease-out;
+  pointer-events: none;
+  opacity: 0;
+  animation: love 0.9s ease-out;
 }
 @keyframes love {
   0% {
+    opacity: 1;
     scale: 0.4;
   }
   50% {
+    opacity: 1;
     scale: 2;
     translate: 0 -65%;
   }
   100% {
+    opacity: 0;
     scale: 1;
   }
 }
@@ -1536,14 +1538,33 @@ h1 {
   width: 1.16em;
   height: 1.16em;
 }
-.kitten .hat,
+.pet-body {
+  width: 100%;
+  height: 100%;
+  cursor: inherit;
+  touch-action: none;
+}
+.hat-button,
 .dress .hat {
   position: absolute;
-  top: -10%;
-  left: 17%;
-  width: 29%;
-  height: 29%;
+  top: -14%;
+  left: 14%;
+  width: 34%;
+  height: 34%;
+}
+.hat-button .hat,
+.dress .hat {
   rotate: -18deg;
+}
+.hat-button::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  /* Grow the tap area up and away from the cat's face on small screens. */
+  top: calc(50% - 6px);
+  translate: -50% -50%;
+  width: max(100%, 44px);
+  height: max(100% + 12px, 44px);
 }
 .usage {
   font-size: 13px;
@@ -1551,15 +1572,45 @@ h1 {
 .more {
   margin: 20px auto 0;
 }
+.sticker-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  margin-top: 26px;
+}
+.sticker-preview .circle {
+  width: 44px;
+  height: 44px;
+}
+.sticker-toggle {
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  grid-template-rows: 100px 44px;
+  gap: 8px;
+  min-width: 144px;
+}
+.sticker-toggle:disabled {
+  opacity: 1;
+}
+.sticker-toggle .soft {
+  gap: 5px;
+  padding-inline: 9px;
+  white-space: nowrap;
+  background: #ffedce;
+}
 .dress {
-  width: 120px;
-  height: 120px;
+  width: 100px;
+  height: 100px;
   position: relative;
-  margin: 24px auto;
 }
 .dress > .art:first-child {
   width: 100%;
   height: 100%;
+}
+.sticker[aria-pressed='true'] {
+  background: #c5f3df;
+  box-shadow: inset 0 0 0 2px var(--green);
 }
 .sticker:disabled {
   opacity: 1;

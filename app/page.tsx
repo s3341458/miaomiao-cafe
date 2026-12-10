@@ -476,6 +476,13 @@ function Cafe({
     flash(cat(current.id) + (en ? ' is full! Bond +1' : '吃饱啦！亲密度 ＋1'))
     talk(['谢谢小店长！', 'Thank you for my dinner!'])
   }
+  function wearSticker(slot: number, sticker: number) {
+    set((game) => ({
+      ...game,
+      hats: game.hats.map((old, i) => (i === slot ? sticker : old)),
+    }))
+    sound('tap')
+  }
   function secret(index: number) {
     const next = discover(s, index, active)
     if (next === s) {
@@ -618,6 +625,10 @@ function Cafe({
             main={main}
             add={add}
             pet={pet}
+            removeSticker={(slot) => {
+              wearSticker(slot, -1)
+              flash(en ? 'Back in the Sticker Book!' : '贴纸收回贴纸册啦！')
+            }}
             shop={() => open('shop')}
             restart={() => open('restart')}
             close={() => open('close')}
@@ -756,10 +767,8 @@ function Cafe({
             <Stickers
               s={s}
               active={active}
-              wear={(index) => {
-                set({ ...s, hats: s.hats.map((n, i) => (i === active ? index : n)) })
-                sound('tap')
-              }}
+              select={select}
+              wear={(index) => wearSticker(active, index)}
             />
           )}
           {panel === 'secret' && (
@@ -770,8 +779,8 @@ function Cafe({
                 {t(secrets[prize].line)}{' '}
                 {current
                   ? en
-                    ? cat(current.id) + ' is wearing it!'
-                    : '已经给' + cat(current.id) + '戴上了。'
+                    ? cat(current.id) + ' is wearing it! Tap the sticker on your cat to take it off.'
+                    : '已经给' + cat(current.id) + '戴上了。点猫咪头上的贴纸就能取下哦！'
                   : en
                     ? 'Saved in your sticker book!'
                     : '已放进贴纸册！'}

@@ -1,7 +1,50 @@
 import assert from 'node:assert/strict'
-import { chromium } from 'playwright'
+import { chromium, type Browser } from 'playwright'
 import { key, order, closeDay, type Game } from '../game/cafe'
 import { mkdirSync } from 'node:fs'
+
+async function checkStickerTouch(browser: Browser, url: string, game: Game) {
+  const touch = await browser.newPage({
+    viewport: { width: 375, height: 812 },
+    hasTouch: true,
+    isMobile: true,
+    reducedMotion: 'reduce',
+  })
+  touch.setDefaultTimeout(6000)
+  const saved = { ...game, room: 'lounge', hats: [2, 3] }
+  await touch.addInitScript(
+    ([k, v]) => {
+      if (!localStorage.getItem(k)) localStorage.setItem(k, v)
+    },
+    [key, JSON.stringify(saved)],
+  )
+  await touch.goto(url, { waitUntil: 'networkidle' })
+  const state = (): Promise<Game> => touch.evaluate((k) => JSON.parse(localStorage.getItem(k)!), key)
+  // Tap the artwork itself so a regression in hit testing is visible even if a keyboard shortcut works.
+  const tapArt = async (selector: string) => {
+    const art = touch.locator(selector)
+    await art.waitFor()
+    const box = (await art.boundingBox())!
+    await touch.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+  }
+  await tapArt('[aria-label="Remove sticker from Snowy"] .hat')
+  assert.deepEqual(await state(), { ...saved, hats: [2, -1] })
+  await touch.locator('.hearts').tap()
+  await touch.getByRole('button', { name: /Sticker Book/ }).tap()
+  await tapArt('.dress .hat')
+  assert.deepEqual((await state()).hats, [-1, -1])
+  const dialog = touch.locator('dialog')
+  await dialog.getByRole('button', { name: 'Next cat' }).tap()
+  await dialog.locator('.sticker').nth(3).tap()
+  assert.deepEqual((await state()).hats, [-1, 3])
+  await dialog.getByRole('button', { name: '中文' }).tap()
+  await dialog.getByRole('button', { name: '取下贴纸', exact: true }).tap()
+  await dialog.getByRole('button', { name: '上一只' }).tap()
+  await dialog.locator('.sticker').nth(0).tap()
+  await touch.reload({ waitUntil: 'networkidle' })
+  assert.deepEqual(await state(), { ...saved, hats: [0, -1] })
+  await touch.close()
+}
 
 async function check() {
   const browser = await chromium.launch({ channel: process.env.CI ? undefined : 'chrome' })
@@ -161,7 +204,20 @@ async function check() {
     await click('Throw the yarn')
     await click('Explore the cat tree')
     await close()
-    assert.equal((await state()).secrets.length, 4)
+    const decorated = await state()
+    assert.equal(decorated.secrets.length, 4)
+    assert.deepEqual(decorated.hats, [2])
+    await click('Remove sticker from Mango')
+    assert.deepEqual(await state(), { ...decorated, hats: [-1] })
+    await page.locator('.hearts').click()
+    await page.getByRole('button', { name: /Sticker Book/ }).click()
+    await page.locator('.sticker').nth(2).click()
+    await shot('sticker-book')
+    await click('Remove sticker')
+    assert.deepEqual((await state()).hats, [-1])
+    await page.locator('.sticker').nth(2).click()
+    await close()
+    assert.deepEqual(await state(), decorated)
     await page.locator('.care .primary').click()
     for (let i = 1; i <= 3; i++) await click('Catch toy ' + i)
     await page.locator('.pet-actions button').nth(1).click()
@@ -233,6 +289,7 @@ async function check() {
     await click('Bring home')
     await shot('expanded')
     assert.equal((await state()).cats.length, 2)
+    await checkStickerTouch(browser, page.url(), await state())
     await click('Previous cat')
     await click('Ledger')
     await close()
