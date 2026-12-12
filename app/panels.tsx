@@ -14,6 +14,7 @@ import {
 import {
   accounts,
   reserve,
+  ingredientNeeds,
   eventTip,
   playTip,
   wish,
@@ -34,6 +35,7 @@ import {
   type Game,
   type Pair,
 } from '../game/cafe'
+import { BudgetPlan, PrepClock, StockSummary } from './pantry'
 import { Art, Coin } from './playroom'
 
 export function Modal({
@@ -97,12 +99,14 @@ export function Ticket({
   s,
   main,
   swap,
+  shop,
   reset,
   talk,
   action,
 }: {
   s: Game
   main: () => void
+  shop: () => void
   swap: () => void
   reset: () => void
   talk: Talk
@@ -196,6 +200,20 @@ export function Ticket({
             )
           })}
         </div>
+        {s.pantry && s.phase !== 'ready' && (
+          <>
+            <PrepClock s={s} />
+            <button className="order-stock" onClick={shop}>
+              {en ? 'Check ingredients' : '查看用料'} ·{' '}
+              {ingredientNeeds(s).shortage
+                ? (en ? 'Short ' : '缺 ') + ingredientNeeds(s).shortage
+                : en
+                  ? 'In stock'
+                  : '已备齐'}{' '}
+              →
+            </button>
+          </>
+        )}
         {cooking ? (
           <div className="ticket-foot">
             <button onClick={reset}>
@@ -221,11 +239,24 @@ export function Ticket({
                   ? 'Ready ' + time(s.clock + serviceTime(s))
                   : time(s.clock + serviceTime(s)) + ' 做好'}
             </span>
-            {s.phase === 'waiting' && s.level > 0 && (
-              <button onClick={swap}>
-                {en ? 'Swap' : '换一单'} <ChevronRight size={15} />
-              </button>
-            )}
+            {s.phase === 'waiting' &&
+              s.level > 0 &&
+              !(s.pantry && s.clock >= 960 && order({ ...s, ticket: 0 }).items.length === 1) && (
+                <button onClick={swap}>
+                  {s.pantry && s.clock >= 960
+                    ? s.ticket === 0
+                      ? en
+                        ? 'Quick latte'
+                        : '快单拿铁'
+                      : en
+                        ? 'Full order'
+                        : '原订单'
+                    : en
+                      ? 'Swap'
+                      : '换一单'}{' '}
+                  <ChevronRight size={15} />
+                </button>
+              )}
           </div>
         )}
         <button className="primary" onClick={main}>
@@ -323,11 +354,13 @@ export function Clock({ value }: { value: number }) {
 }
 export function Ledger({
   s,
+  budget,
   closing,
   finish,
   close,
 }: {
   s: Game
+  budget: (amount: number) => void
   closing: boolean
   finish: () => void
   close: () => void
@@ -350,6 +383,28 @@ export function Ledger({
   ]
   return (
     <>
+      {s.pantry && (
+        <>
+          <BudgetPlan s={s} update={budget} />
+          <p className="hint">
+            {en ? 'Morning plan' : '开门预算'} {s.pantry.openingBudget ?? s.pantry.budget} ·{' '}
+            {en ? 'Actually spent' : '实际进货'} {d.supplies} ·{' '}
+            {d.supplies > (s.pantry.openingBudget ?? s.pantry.budget)
+              ? en
+                ? 'Over by '
+                : '超出 '
+              : en
+                ? 'Left over '
+                : '节余 '}
+            {Math.abs(d.supplies - (s.pantry.openingBudget ?? s.pantry.budget))}
+          </p>
+          <StockSummary s={s} />
+          <p>
+            {en ? 'Cooking' : '制作'} {d.cookMinutes} {en ? 'min' : '分钟'} · {d.served}{' '}
+            {en ? 'tables' : '桌'} · {d.served + d.friends} {en ? 'guests' : '位客人'}
+          </p>
+        </>
+      )}
       <div className="ledger">
         {rows
           .filter(([_, value], i) => value !== 0 || i === 0 || i === 8)
