@@ -1,3 +1,13 @@
+import {
+  emptyShelves,
+  ingredientIds,
+  recipes,
+  validPantry,
+  type Ingredient,
+  type Pantry,
+  type Shelves,
+} from './ingredients'
+
 export const rooms = {
   cafe: '咖啡大厅',
   kitchen: '甜点厨房',
@@ -26,7 +36,7 @@ export const menu = [
   { id: 'cake', name: '草莓蛋糕', en: 'slice of strawberry cake', price: 6 },
   { id: 'shake', name: '草莓奶昔', en: 'strawberry milkshake', price: 5 },
   { id: 'bread', name: '牛角面包', en: 'croissant', price: 3 },
-]
+] satisfies { id: keyof typeof recipes; name: string; en: string; price: number }[]
 export type Item = (typeof menu)[number]
 export const levels = [
   { name: '初次开张', count: 3 },
@@ -68,6 +78,7 @@ export type Day = {
   sales: number
   tips: number
   supplies: number
+  cookMinutes: number
   equipment: number
   friends: number
   served: number
@@ -91,6 +102,7 @@ const fresh = (): Day => ({
   sales: 0,
   tips: 0,
   supplies: 0,
+  cookMinutes: 0,
   equipment: 0,
   friends: 0,
   served: 0,
@@ -115,6 +127,7 @@ export const start = () => ({
 
   hearts: 0,
   stock: 6,
+  pantry: null as Pantry | null,
   clock: OPEN,
   nextArrival: OPEN,
   garden: false,
@@ -154,8 +167,17 @@ export function order(s: Game) {
     if (!items.includes(special)) items[0] = special
   }
   // Freeze the party size when the player accepts an order.
-  const withFriend = s.phase === 'waiting' ? s.today.friends < extraGuests(s) : s.withFriend
+  let withFriend = s.phase === 'waiting' ? s.today.friends < extraGuests(s) : s.withFriend
   if (withFriend || (s.level >= 4 && i % 3 === 1)) items.push(items[0])
+  if (
+    s.pantry &&
+    (s.phase === 'waiting'
+      ? (s.clock >= 16 * 60 && s.ticket === 1) || s.clock + recipeMinutes(items, s.oven) > CLOSE
+      : s.pantry.quickOrder)
+  ) {
+    items.splice(0, items.length, 0)
+    withFriend = false
+  }
   return {
     items,
     withFriend,
@@ -226,7 +248,15 @@ export function waitForGuest(s: Game, minutes = CLOSE - OPEN): Game {
 }
 export function takeOrder(s: Game): Game {
   if (s.phase !== 'waiting' || !hasGuest(s)) return s
-  return { ...s, room: 'kitchen', phase: 'cooking', tray: [], withFriend: order(s).withFriend }
+  const o = order(s)
+  return {
+    ...s,
+    room: 'kitchen',
+    phase: 'cooking',
+    tray: [],
+    withFriend: o.withFriend,
+    pantry: s.pantry && { ...s.pantry, quickOrder: o.items.length === 1 },
+  }
 }
 export function accounts(s: Game) {
   const d = s.today
@@ -341,9 +371,16 @@ export function patVisit(s: Game, i: number): Game {
     },
   }
 }
-// The final order gets the remaining preparation slot. It can still be paid at 17:00.
+function recipeMinutes(items: number[], oven: boolean) {
+  return Math.max(15, items.reduce((n, i) => n + recipes[menu[i].id].minutes, 0) - (oven ? 15 : 0))
+}
 export const serviceTime = (s: Game) =>
-  Math.min(Math.max(0, CLOSE - s.clock), (s.level < 2 ? 60 : s.level < 5 ? 45 : 30) - (s.oven ? 15 : 0))
+  s.pantry
+    ? recipeMinutes(order(s).items, s.oven)
+    : Math.min(
+        Math.max(0, CLOSE - s.clock),
+        (s.level < 2 ? 60 : s.level < 5 ? 45 : 30) - (s.oven ? 15 : 0),
+      )
 export const canFit = (s: Game, mins: number) => s.clock + mins <= CLOSE
 export function tasks(s: Game) {
   const l = levels[s.level] ?? { count: 6 },
@@ -359,21 +396,86 @@ export function tasks(s: Game) {
   return rows
 }
 export const passed = (s: Game) => tasks(s).every((t) => t.value >= t.goal)
+export function ingredientNeeds(s: Game, items = order(s).items) {
+  const used = emptyShelves()
+  const missing = emptyShelves()
+  const packs = Math.min(s.stock, items.length)
+  for (const item of items.slice(packs)) {
+    for (const id of recipes[menu[item].id].uses) used[id]++
+  }
+  for (const id of ingredientIds) missing[id] = Math.max(0, used[id] - (s.pantry?.shelves[id] ?? 0))
+  return { used, missing, packs, shortage: ingredientIds.reduce((n, id) => n + missing[id], 0) }
+}
+export const needsSupplies = (s: Game) =>
+  s.pantry ? ingredientNeeds(s).shortage > 0 : s.stock < order(s).items.length
+
+export function setBudget(s: Game, amount: number): Game {
+  if (!s.pantry || !Number.isSafeInteger(amount) || amount < 0) return s
+  return {
+    ...s,
+    pantry: { ...s.pantry, budget: amount, openingBudget: s.pantry.openingBudget ?? amount },
+  }
+}
+
+export type IngredientPurchase = { kind: 'order' } | { kind: 'pack'; id: Ingredient; count: 1 | 3 | 6 }
+export function purchaseIngredients(s: Game, purchase: IngredientPurchase): Game {
+  const pantry = s.pantry
+  if (!pantry || s.clock >= CLOSE) return s
+  let add: Shelves, price: number, count: number
+  if (purchase.kind === 'order') {
+    if (s.phase !== 'cooking') return s
+    const needs = ingredientNeeds(s)
+    if (!needs.shortage) return s
+    add = needs.missing
+    price = count = needs.shortage
+  } else {
+    count = purchase.count
+    if (
+      !ingredientIds.includes(purchase.id) ||
+      ![1, 3, 6].includes(count) ||
+      (count === 6 && s.level < 7)
+    )
+      return s
+    price = count === 6 ? 5 : count
+    if (s.cash < price) return s
+    add = { ...emptyShelves(), [purchase.id]: count }
+  }
+  const shelves = { ...pantry.shelves }
+  for (const id of ingredientIds) shelves[id] += add[id]
+  return {
+    ...s,
+    cash: Math.max(0, s.cash - price),
+    debt: s.debt + Math.max(0, price - s.cash),
+    pantry: { ...pantry, shelves, openingBudget: pantry.openingBudget ?? pantry.budget },
+    today: { ...s.today, supplies: s.today.supplies + price, bought: s.today.bought + count },
+  }
+}
+
 export function cook(s: Game) {
   const need = order(s).items
   if (
     s.phase !== 'cooking' ||
     s.clock >= CLOSE ||
-    s.stock < need.length ||
+    needsSupplies(s) ||
     !canFit(s, serviceTime(s)) ||
     [...s.tray].sort().join() !== [...need].sort().join()
   )
     return s
+  const duration = serviceTime(s)
+  const needs = ingredientNeeds(s, need)
+  let pantry = s.pantry
+  if (pantry) {
+    const shelves = { ...pantry.shelves }
+    for (const id of ingredientIds) shelves[id] -= needs.used[id]
+    pantry = { ...pantry, shelves }
+  }
   return {
     ...s,
     phase: 'ready' as const,
-    ...elapsed(s, serviceTime(s)),
-    stock: s.stock - need.length,
+    ...elapsed(s, duration),
+    stock: s.stock - needs.packs,
+    pantry,
+    today: { ...s.today, cookMinutes: s.today.cookMinutes + duration },
     room: 'cafe' as Room,
   }
 }
@@ -402,6 +504,7 @@ export function settle(s: Game): Game {
   return {
     ...s,
     phase: 'waiting' as const,
+    pantry: s.pantry && { ...s.pantry, quickOrder: false },
     withFriend: false,
     // Each three gaps average half an hour. Leave a slot for the last guest.
     nextArrival:
@@ -426,6 +529,7 @@ export function settle(s: Game): Game {
   }
 }
 export function buy(s: Game, kind: 'garden' | 'oven' | 'small' | 'large') {
+  if (s.pantry && (kind === 'small' || kind === 'large')) return s
   const price = { garden: 0, oven: 25, small: 3, large: 5 }[kind],
     count = kind === 'small' ? 3 : kind === 'large' ? 6 : 0
   if (
@@ -452,7 +556,10 @@ export function care(s: Game, id: number, visit: boolean) {
     !s.cats[id] ||
     s.cats[id].health !== 'well' ||
     (visit
-      ? !working(s, id) || s.room !== 'lounge' || d.visited.includes(id) || !canFit(s, 30)
+      ? !working(s, id) ||
+        s.room !== 'lounge' ||
+        d.visited.includes(id) ||
+        !canFit(s, 30 + (s.phase === 'cooking' ? serviceTime(s) : 0))
       : d.petted.includes(id))
   )
     return s
@@ -476,7 +583,20 @@ export function berries(s: Game) {
   if (s.room !== 'garden' || !s.garden || d.harvest) return s
   if (d.planted === null) return canFit(s, 60) ? { ...s, today: { ...d, planted: s.clock } } : s
   if (s.clock < d.planted + 60) return s
-  return { ...s, stock: s.stock + yieldSize(s), today: { ...d, harvest: 1 } }
+  const today = { ...d, harvest: 1 }
+  if (s.pantry)
+    return {
+      ...s,
+      today,
+      pantry: {
+        ...s.pantry,
+        shelves: {
+          ...s.pantry.shelves,
+          berries: s.pantry.shelves.berries + yieldSize(s),
+        },
+      },
+    }
+  return { ...s, stock: s.stock + yieldSize(s), today }
 }
 export function closeDay(s: Game): Game {
   if (s.payment) return s
@@ -499,6 +619,16 @@ export function closeDay(s: Game): Game {
     extension: s.extension,
     litter: s.litter + hungry(s),
     stock: s.stock,
+    // Old saves keep the current day's pricing, tray and receipt until the next opening.
+    pantry:
+      s.level + Number(up) >= 5
+        ? {
+            shelves: s.pantry?.shelves ?? emptyShelves(),
+            budget: s.pantry?.budget ?? 6,
+            openingBudget: null,
+            quickOrder: false,
+          }
+        : null,
     bond: s.bond,
     hearts: s.hearts,
     oven: s.oven,
@@ -594,6 +724,7 @@ export function restore(text: string | null): Game {
       extension: legacy ? capacity.findIndex((x) => x >= cats.length) : s.extension,
       today: { ...fresh(), ...s.today },
     }
+    if (restored.pantry && !validPantry(restored.pantry)) restored.pantry = null
     if (
       !Number.isInteger(restored.nextArrival) ||
       restored.nextArrival < OPEN ||

@@ -1,0 +1,156 @@
+{
+  "day": 8,
+  "level": 5,
+  "cash": 42,
+  "debt": 2,
+  "cats": [
+    {
+      "id": 0,
+      "adopted": 8,
+      "health": "well",
+      "vaccinated": false
+    }
+  ],
+  "food": 0,
+  "litter": 0,
+  "extension": 1,
+  "payment": null,
+  "hearts": 5,
+  "stock": 4,
+  "clock": 1005,
+  "nextArrival": 540,
+  "garden": false,
+  "oven": false,
+  "room": "kitchen",
+  "ticket": 0,
+  "withFriend": false,
+  "phase": "cooking",
+  "tray": [
+    0
+  ],
+  "bond": [
+    4
+  ],
+  "lights": {
+    "cafe": true,
+    "kitchen": true,
+    "lounge": false,
+    "garden": false
+  },
+  "lightMinutes": 0,
+  "visits": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "secrets": [
+    0
+  ],
+  "hats": [
+    0
+  ],
+  "today": {
+    "catFood": 0,
+    "vet": 0,
+    "adoptions": 0,
+    "building": 0,
+    "shortfall": 0,
+    "patIncome": 0,
+    "pats": [],
+    "patGuest": -1,
+    "sales": 0,
+    "tips": 0,
+    "supplies": 0,
+    "equipment": 0,
+    "friends": 0,
+    "served": 0,
+    "visited": [],
+    "fed": [],
+    "bought": 0,
+    "patio": 0,
+    "harvest": 0,
+    "planted": null,
+    "petted": []
+  },
+  "history": [],
+  "morning": {
+    "day": 8,
+    "level": 5,
+    "cash": 42,
+    "debt": 2,
+    "cats": [
+      {
+        "id": 0,
+        "adopted": 8,
+        "health": "well",
+        "vaccinated": false
+      }
+    ],
+    "food": 0,
+    "litter": 0,
+    "extension": 1,
+    "payment": null,
+    "hearts": 5,
+    "stock": 4,
+    "clock": 540,
+    "nextArrival": 540,
+    "garden": false,
+    "oven": false,
+    "room": "cafe",
+    "ticket": 0,
+    "withFriend": false,
+    "phase": "waiting",
+    "tray": [],
+    "bond": [
+      4
+    ],
+    "lights": {
+      "cafe": true,
+      "kitchen": true,
+      "lounge": false,
+      "garden": false
+    },
+    "lightMinutes": 0,
+    "visits": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "secrets": [
+      0
+    ],
+    "hats": [
+      0
+    ],
+    "today": {
+      "catFood": 0,
+      "vet": 0,
+      "adoptions": 0,
+      "building": 0,
+      "shortfall": 0,
+      "patIncome": 0,
+      "pats": [],
+      "patGuest": -1,
+      "sales": 0,
+      "tips": 0,
+      "supplies": 0,
+      "equipment": 0,
+      "friends": 0,
+      "served": 0,
+      "visited": [],
+      "fed": [],
+      "bought": 0,
+      "patio": 0,
+      "harvest": 0,
+      "planted": null,
+      "petted": []
+    },
+    "history": []
+  }
+}

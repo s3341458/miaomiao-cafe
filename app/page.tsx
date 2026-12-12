@@ -30,6 +30,9 @@ import {
   closeDay,
   CLOSE,
   cook,
+  needsSupplies,
+  purchaseIngredients,
+  setBudget,
   serve,
   settle,
   hasGuest,
@@ -71,6 +74,7 @@ import {
 } from '../game/sound'
 import { discover, flip, secrets } from '../game/discovery'
 import { LanguageButton, LanguageContext, useLanguage } from './language'
+import { BudgetPlan, IngredientShop } from './pantry'
 import { Adoption, Budget, Cashier, FoodShop, Vet } from './management'
 import { CatVisit, PlayDate, Stickers } from './explore'
 import { Art, Coin, Scene } from './playroom'
@@ -331,14 +335,18 @@ function Cafe({
             ? en
               ? 'Go to kitchen'
               : '去厨房配餐'
-            : s.stock < o.items.length
+            : needsSupplies(s)
               ? en
                 ? 'Buy supplies'
                 : '补充食材'
               : s.tray.length === o.items.length
                 ? en
-                  ? 'Take to guest'
-                  : '端给客人'
+                  ? s.pantry
+                    ? 'Make & take to guest'
+                    : 'Take to guest'
+                  : s.pantry
+                    ? '制作并端给客人'
+                    : '端给客人'
                 : en
                   ? 'Pick ' + (o.items.length - s.tray.length) + ' more'
                   : '还差 ' + (o.items.length - s.tray.length) + ' 份'
@@ -377,7 +385,7 @@ function Cafe({
       go('kitchen')
       return
     }
-    if (s.stock < o.items.length) {
+    if (needsSupplies(s)) {
       open('shop')
       return
     }
@@ -663,6 +671,7 @@ function Cafe({
               <Ticket
                 s={s}
                 action={action}
+                shop={() => open('shop')}
                 main={main}
                 swap={() => {
                   set({ ...s, ticket: 1 - s.ticket })
@@ -792,7 +801,13 @@ function Cafe({
           )}
 
           {(panel === 'book' || panel === 'close') && (
-            <Ledger s={s} closing={panel === 'close'} finish={finish} close={hide} />
+            <Ledger
+              s={s}
+              budget={(amount) => set((previous) => setBudget(previous, amount))}
+              closing={panel === 'close'}
+              finish={finish}
+              close={hide}
+            />
           )}
           {panel === 'settings' && (
             <>
@@ -919,58 +934,76 @@ function Cafe({
                 {en ? 'Buy cat food' : '购买猫粮'} · {s.food}
                 <ArrowRight />
               </button>
-              <div className="balance">
-                <ShoppingBasket />
-                {en ? 'Supplies · ' + s.stock : '食材 ' + s.stock + ' 份'}
-                <Coin>{s.cash}</Coin>
-              </div>
-              <p>
-                {en
-                  ? 'Use 1 supply per item. Save ' + accounts(s).due + ' coins for bills.'
-                  : '每样餐点用 1 份食材。打烊还要留 ' + accounts(s).due + ' 枚。'}
-              </p>
+              {s.pantry ? (
+                <IngredientShop
+                  s={s}
+                  budget={(amount) => set((previous) => setBudget(previous, amount))}
+                  buy={(purchase) => set((previous) => purchaseIngredients(previous, purchase))}
+                  back={() => {
+                    go('kitchen')
+                    hide()
+                  }}
+                />
+              ) : (
+                <>
+                  <div className="balance">
+                    <ShoppingBasket />
+                    {en ? 'Supplies · ' + s.stock : '食材 ' + s.stock + ' 份'}
+                    <Coin>{s.cash}</Coin>
+                  </div>
+                  <p>
+                    {en
+                      ? 'Use 1 supply per item. Save ' + accounts(s).due + ' coins for bills.'
+                      : '每样餐点用 1 份食材。打烊还要留 ' + accounts(s).due + ' 枚。'}
+                  </p>
+                </>
+              )}
               {(
                 [
                   ['small', 'bread', '小份食材', '3 份，每份 1 枚', 3],
                   ['large', 'cake', '大份食材', '6 份，省 1 枚', 5],
                   ['oven', 'shop', '快速烤箱', '永久快 15 分钟，电费每天加 1', 25],
                 ] as const
-              ).map(([kind, icon, name, detail, price]) => (
-                <button
-                  key={kind}
-                  className="product"
-                  disabled={
-                    (kind === 'oven' && s.oven) ||
-                    (s.cash < price && !(kind === 'small' && s.stock < o.items.length)) ||
-                    s.clock >= CLOSE
-                  }
-                  onClick={() => purchase(kind)}
-                >
-                  <Art id={icon} />
-                  <span>
-                    {t(name)}
-                    <small>
-                      {kind === 'small' && s.cash < price && s.stock < o.items.length
-                        ? en
-                          ? 'Pay the rest at closing'
-                          : '余款记账，打烊时付'
-                        : t(detail)}
-                    </small>
-                    {buy(s, kind) !== s && (
+              )
+                .filter(([kind]) => !s.pantry || kind === 'oven')
+                .map(([kind, icon, name, detail, price]) => (
+                  <button
+                    key={kind}
+                    className="product"
+                    disabled={
+                      (kind === 'oven' && s.oven) ||
+                      (s.cash < price && !(kind === 'small' && needsSupplies(s))) ||
+                      s.clock >= CLOSE
+                    }
+                    onClick={() => purchase(kind)}
+                  >
+                    <Art id={icon} />
+                    <span>
+                      {t(name)}
                       <small>
-                        {en ? 'After bills ' : '付账后剩 '}
-                        {accounts(buy(s, kind)).closing}
+                        {kind === 'small' && s.cash < price && needsSupplies(s)
+                          ? en
+                            ? 'Pay the rest at closing'
+                            : '余款记账，打烊时付'
+                          : t(detail)}
                       </small>
-                    )}
-                  </span>
-                  {kind === 'oven' && s.oven ? en ? 'Owned' : '已买' : <Coin>{price}</Coin>}
-                </button>
-              ))}
-              <p>
-                {en
-                  ? 'Out of stock and coins? Take a small pack and pay the balance at closing.'
-                  : '食材不够又没钱？小份食材可以先记账，打烊结算。'}
-              </p>
+                      {buy(s, kind) !== s && (
+                        <small>
+                          {en ? 'After bills ' : '付账后剩 '}
+                          {accounts(buy(s, kind)).closing}
+                        </small>
+                      )}
+                    </span>
+                    {kind === 'oven' && s.oven ? en ? 'Owned' : '已买' : <Coin>{price}</Coin>}
+                  </button>
+                ))}
+              {!s.pantry && (
+                <p>
+                  {en
+                    ? 'Out of stock and coins? Take a small pack and pay the balance at closing.'
+                    : '食材不够又没钱？小份食材可以先记账，打烊结算。'}
+                </p>
+              )}
             </>
           )}
           {panel === 'garden' && (
@@ -981,10 +1014,14 @@ function Cafe({
                 {en
                   ? 'Pay 4 for rent and 1 for power at closing. Bring meals here to earn tips. Plant berries once today for ' +
                     yieldSize(s) +
-                    ' supplies. Choose again tomorrow.'
+                    (s.pantry
+                      ? ' strawberries. Choose again tomorrow.'
+                      : ' supplies. Choose again tomorrow.')
                   : '房租 4 枚，电费 1 枚，打烊时付。餐做好后到露台送餐。每天还能种一次草莓，收获 ' +
                     yieldSize(s) +
-                    ' 份食材！明天可重新决定是否租用。'}
+                    (s.pantry
+                      ? ' 份草莓！明天可重新决定是否租用。'
+                      : ' 份食材！明天可重新决定是否租用。')}
               </p>
               <Budget s={s} next={buy(s, 'garden')} />
               <button
@@ -1003,10 +1040,12 @@ function Cafe({
                 {en
                   ? 'Berries grow in 1 hour and give you ' +
                     yieldSize(s) +
-                    ' supplies. Serve guests or play with cats while you wait.'
+                    (s.pantry
+                      ? ' strawberries. Use them in cakes or shakes.'
+                      : ' supplies. Serve guests or play with cats while you wait.')
                   : '种下草莓后等 1 小时，收获 ' +
                     yieldSize(s) +
-                    ' 份食材。等待时可以接单或去乐园陪玩。'}
+                    (s.pantry ? ' 份草莓，可以做蛋糕和奶昔。' : ' 份食材。等待时可以接单或去乐园陪玩。')}
               </p>
               <button
                 className="primary"
@@ -1023,8 +1062,8 @@ function Cafe({
                         ? 'Come back in an hour!'
                         : '种好啦！一小时后回来吧'
                       : en
-                        ? 'Supplies +' + yieldSize(s)
-                        : '收获了 ' + yieldSize(s) + ' 份食材！',
+                        ? (s.pantry ? 'Strawberries +' : 'Supplies +') + yieldSize(s)
+                        : '收获了 ' + yieldSize(s) + (s.pantry ? ' 份草莓！' : ' 份食材！'),
                   )
                 }}
               >
@@ -1052,6 +1091,9 @@ function Cafe({
           )}
           {panel === 'goal' && (
             <>
+              {s.pantry && s.pantry.openingBudget === null && (
+                <BudgetPlan s={s} update={(amount) => set((previous) => setBudget(previous, amount))} />
+              )}
               <Clock value={s.clock} />
               {s.history.length > 0 && (
                 <p className="balance">

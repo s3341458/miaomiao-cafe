@@ -10,7 +10,7 @@ import {
   Sprout,
   Stars,
 } from 'lucide-react'
-import { guests, menu, order, hasGuest, canPat, type Game } from '../game/cafe'
+import { guests, menu, order, needsSupplies, hasGuest, canPat, type Game } from '../game/cafe'
 
 const artRoot = process.env.NEXT_PUBLIC_ART_VERSION
   ? '/art/' + process.env.NEXT_PUBLIC_ART_VERSION + '/'
@@ -413,7 +413,7 @@ export function Scene({
           />
           <button className="pantry" onClick={shop}>
             <ShoppingBasket size={18} />
-            {en ? 'Stock' : '食材'} {s.stock}
+            {s.pantry ? (en ? 'Shelves' : '厨房货架') : (en ? 'Stock ' : '食材 ') + s.stock}
           </button>
           <button
             className={'tray' + (complete ? ' full' : '')}
@@ -422,7 +422,7 @@ export function Scene({
           >
             {complete && (
               <span className="tray-next">
-                {s.stock < o.items.length
+                {needsSupplies(s)
                   ? en
                     ? 'Buy supplies'
                     : '补充食材'

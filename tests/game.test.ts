@@ -8,6 +8,7 @@ import {
   awaitingGuest,
   waitForGuest,
   morningFor,
+  purchaseIngredients,
   available,
   berries,
   buy,
@@ -174,7 +175,8 @@ test('all levels can be earned with real orders starting at zero, including sick
     }
     while (s.clock < CLOSE) {
       s = waitForGuest(s)
-      if (s.stock < order(s).items.length) s = buy(s, 'large')
+      if (s.pantry) s = purchaseIngredients(takeOrder(s), { kind: 'order' })
+      else if (s.stock < order(s).items.length) s = buy(s, 'large')
       s = sale(s, s.garden)
       if (!s.cats.length) s = feed(buyFood(adopt(s, 0), 1), 0)
       if (s.garden) s = berries({ ...s, room: 'garden' })

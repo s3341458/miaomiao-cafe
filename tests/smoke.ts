@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { chromium, type Browser } from 'playwright'
 import { key, order, closeDay, type Game } from '../game/cafe'
+import { checkInventoryUpgrade } from './inventory-smoke'
 import { mkdirSync } from 'node:fs'
 
 async function checkStickerTouch(browser: Browser, url: string, game: Game) {
@@ -341,6 +342,7 @@ async function check() {
     await close()
     await btn('Take order').waitFor()
     assert.equal((await state()).day, 2)
+    await checkInventoryUpgrade(browser, page.url())
     assert.deepEqual(errors, [])
     console.log(
       'PASS: desktop + mobile, media, shop, four rooms, four secrets, complete day, saved progress',

@@ -2478,3 +2478,148 @@ main[lang='en'] {
     height: 14px;
   }
 }
+
+.plan-card,
+.order-needs {
+  margin: 12px 0;
+  padding: 14px;
+  border: 2px solid #cfa981;
+  border-radius: 16px;
+  background: #fff2d8;
+}
+.plan-card h3,
+.ingredient-shop h3 {
+  margin: 6px 0 10px;
+}
+.plan-balances,
+.shelf-summary,
+.pack-options,
+.plan-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.plan-balances {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  align-items: stretch;
+}
+.plan-balances span {
+  padding: 6px;
+  text-align: center;
+  background: var(--cream);
+  border-radius: 9px;
+  font-size: 13px;
+}
+.plan-balances b {
+  display: block;
+  font-size: 21px;
+}
+.plan-edit {
+  margin: 10px 0;
+}
+.plan-edit label {
+  flex: 1;
+  min-width: 80px;
+}
+.plan-edit input {
+  width: 4.2em;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  text-align: center;
+  background: white;
+}
+.plan-edit button,
+.pack-options button {
+  padding: 5px 10px;
+  min-height: 40px;
+}
+.shelf-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.shelf-card {
+  background: #ffedce;
+  border: 2px solid #d9b78c;
+  border-radius: 15px;
+  padding: 9px;
+  text-align: left;
+}
+.shelf-card > span {
+  float: left;
+  margin-right: 8px;
+  font-size: 24px;
+}
+.shelf-card b,
+.shelf-card small {
+  display: block;
+}
+.shelf-card[aria-pressed='true'],
+.pack-options [aria-pressed='true'],
+.order-needs [aria-pressed='true'] {
+  border-color: var(--green);
+  background: #d7f7e8;
+}
+.shelf-card strong {
+  color: #a34528;
+}
+.shelf-summary span {
+  border-radius: 9px;
+  padding: 5px 8px;
+  background: #fff0d8;
+  font-size: 14px;
+}
+.order-needs .soft,
+.order-needs .primary,
+.ingredient-shop details,
+.pack-options {
+  margin-top: 9px;
+}
+.ingredient-shop details summary {
+  cursor: pointer;
+  font-weight: 800;
+}
+.order-needs [role='status']:not(:empty) {
+  display: block;
+  margin-top: 6px;
+  color: var(--green);
+}
+.prep-clock {
+  grid-column: 1/-1;
+  margin: 6px 0;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: #fff0d7;
+  font-size: 13px;
+}
+.prep-clock > div:first-child,
+.prep-clock > small {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+}
+.prep-track {
+  height: 5px;
+  margin: 3px 0;
+  background: #dec6a9;
+  border-radius: 6px;
+  overflow: hidden;
+  position: relative;
+}
+.prep-track i {
+  position: absolute;
+  inset-block: 0;
+  background: var(--green);
+}
+
+.order-stock {
+  grid-column: 1/-1;
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: #d9f2e2;
+  color: #365945;
+  font-size: 14px;
+}
